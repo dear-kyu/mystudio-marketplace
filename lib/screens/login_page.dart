@@ -1,4 +1,6 @@
+
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 import 'home_page.dart';
 import 'register_page.dart';
@@ -64,8 +66,8 @@ class _LoginPageState extends State<LoginPage> {
     }
   }
 
-  void login() {
-    String email = emailController.text;
+  Future<void> login() async {
+    String email = emailController.text.trim();
     String password = passwordController.text;
 
     if (email == '') {
@@ -89,16 +91,40 @@ class _LoginPageState extends State<LoginPage> {
         ),
       );
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Login berhasil! Selamat datang di MyStudioKu'),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (context) => const HomePage()),
-      );
+      try {
+        await FirebaseAuth.instance.signInWithEmailAndPassword(
+          email: email,
+          password: password,
+        );
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Login berhasil! Selamat datang di MyStudio'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(builder: (context) => const HomePage()),
+        );
+      } on FirebaseAuthException catch (error) {
+        String message = 'Login gagal. Silakan coba lagi.';
+
+        if (error.code == 'invalid-credential') {
+          message = 'Email atau password salah.';
+        } else if (error.code == 'user-not-found') {
+          message = 'Akun tidak ditemukan.';
+        } else if (error.code == 'wrong-password') {
+          message = 'Password yang kamu masukkan salah.';
+        } else if (error.code == 'invalid-email') {
+          message = 'Format email tidak valid.';
+        }
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(message)),
+        );
+      }
     }
   }
 

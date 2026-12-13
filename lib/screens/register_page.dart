@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 import 'login_page.dart';
 
 class RegisterPage extends StatefulWidget {
@@ -76,16 +79,16 @@ class _RegisterPageState extends State<RegisterPage> {
     }
   }
 
-  void register() {
-    if (nameController.text.isEmpty) {
+  Future<void> register() async {
+    if (nameController.text.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Please enter your full name')),
       );
-    } else if (emailController.text.isEmpty) {
+    } else if (emailController.text.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Please enter your email address')),
       );
-    } else if (isValidEmail(emailController.text) == false) {
+    } else if (isValidEmail(emailController.text.trim()) == false) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Please enter a valid email address')),
       );
@@ -110,13 +113,74 @@ class _RegisterPageState extends State<RegisterPage> {
         context,
       ).showSnackBar(const SnackBar(content: Text('Passwords do not match')));
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Account created successfully! Please log in.'),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-      Navigator.pop(context);
+      try {
+        // Membuat akun menggunakan Firebase Authentication
+        UserCredential userCredential = await FirebaseAuth.instance
+            .createUserWithEmailAndPassword(
+              email: emailController.text.trim(),
+              password: passwordController.text,
+            );
+
+        // Mengambil ID pengguna dari Firebase Authentication
+        String userId = userCredential.user!.uid;
+
+        // Menyimpan data pengguna ke Cloud Firestore
+        await FirebaseFirestore.instance.collection('users').doc(userId).set({
+          'userId': userId,
+          'userName': nameController.text.trim(),
+          'email': emailController.text.trim(),
+          'role': 'Customer',
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+
+        // Keluar dari akun agar pengguna dapat login kembali
+        await FirebaseAuth.instance.signOut();
+
+        if (!mounted) {
+          return;
+        }
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Account created successfully! Please log in.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(builder: (context) => const LoginPage()),
+        );
+      } on FirebaseAuthException catch (error) {
+        String message = 'Registration failed. Please try again.';
+
+        if (error.code == 'email-already-in-use') {
+          message = 'This email is already registered.';
+        } else if (error.code == 'weak-password') {
+          message = 'Your password is too weak.';
+        } else if (error.code == 'invalid-email') {
+          message = 'Please enter a valid email address.';
+        } else if (error.code == 'network-request-failed') {
+          message = 'Please check your internet connection.';
+        }
+
+        if (!mounted) {
+          return;
+        }
+
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(message)));
+      } catch (error) {
+        if (!mounted) {
+          return;
+        }
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Failed to save account data. Please try again.'),
+          ),
+        );
+      }
     }
   }
 
