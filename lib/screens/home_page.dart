@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/studio.dart';
+import 'booking_confirmed_page.dart';
 import 'detail_page.dart';
 import 'find_studio_page.dart';
 import 'my_bookings_page.dart';
@@ -16,69 +17,76 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
+  // Menyimpan menu yang dipilih, daftar favorit, dan kontrol scroll
   late int selectedMenu;
-  String searchText = '';
-
-  final Set<int> favoriteStudios = {};
-  final TextEditingController searchController = TextEditingController();
+  final Set favoriteStudios = {};
   final ScrollController scrollController = ScrollController();
   bool showScrollTop = false;
 
-  final List<Studio> studios = dummyStudios;
+  // READ - Menyimpan hasil pembacaan data studio dari Firestore
+  late final Future _studios = searchStudios();
 
   @override
   void initState() {
     super.initState();
     selectedMenu = widget.initialMenu;
+
+    // Menampilkan tombol kembali ke atas saat halaman di-scroll
     scrollController.addListener(() {
-      final shouldShow = scrollController.offset > 150;
-      if (showScrollTop != shouldShow && mounted) {
+      final harusMuncul = scrollController.offset > 150;
+      if (showScrollTop != harusMuncul && mounted) {
         setState(() {
-          showScrollTop = shouldShow;
+          showScrollTop = harusMuncul;
         });
       }
     });
   }
 
+  // Menghapus kontrol scroll saat halaman ditutup
   @override
   void dispose() {
     scrollController.dispose();
-    searchController.dispose();
     super.dispose();
   }
 
-  void _scrollToTop() {
-    scrollController.animateTo(
-      0,
-      duration: const Duration(milliseconds: 350),
-      curve: Curves.easeOut,
-    );
+  // READ - Mengambil data studio dari koleksi studios di Firestore
+  Future searchStudios() async {
+    final hasil = await db.collection('studios').get();
+    final List daftarStudio = [];
+
+    for (final doc in hasil.docs) {
+      final s = doc.data();
+
+      // Melewati studio yang statusnya INACTIVE
+      if (s['status'] == 'INACTIVE') continue;
+
+      // Mengubah data Firestore menjadi objek Studio
+      final studio = Studio(
+        id: s['id'],
+        name: s['studioName'],
+        location: s['location'],
+        people: s['people'],
+        price: s['price'],
+        duration: s['duration'],
+        category: s['category'],
+        cooling: s['cooling'],
+        availableTime: s['availableTime'],
+        matchPercentage: s['matchPercentage'],
+        hostName: s['hostName'],
+        hostInitials: s['hostInitials'],
+        description: s['description'],
+        facilities: (s['facilities'] as List).map((e) => '$e').toList(),
+        imageUrl: s['imageUrl'],
+      );
+      daftarStudio.add(studio);
+    }
+
+    return daftarStudio;
   }
 
-  void _navigateToFindStudio() {
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (context) => const FindStudioPage()),
-    );
-  }
-
-  void _navigateToDetail(Studio studio) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (context) => DetailPage(studio: studio)),
-    );
-  }
-
+  // Menampilkan halaman utama atau halaman My Bookings sesuai menu yang dipilih
   @override
   Widget build(BuildContext context) {
-    final filteredStudios = studios.where((studio) {
-      final name = studio.name.toLowerCase();
-      final location = studio.location.toLowerCase();
-      final keyword = searchText.toLowerCase();
-
-      return name.contains(keyword) || location.contains(keyword);
-    }).toList();
-
     return Scaffold(
       backgroundColor: const Color(0xFFF8F7F3),
       body: SafeArea(
@@ -87,6 +95,7 @@ class _HomePageState extends State<HomePage> {
           children: [
             Column(
               children: [
+                // Menentukan isi halaman berdasarkan menu yang dipilih
                 Expanded(
                   child: selectedMenu == 2
                       ? const MyBookingsContent()
@@ -96,333 +105,262 @@ class _HomePageState extends State<HomePage> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              // Header Dashboard
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                  22,
-                                  14,
-                                  22,
-                                  12,
-                                ),
-                                child: Row(
-                                  children: const [
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            'Good morning',
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              color: Color(0xFF777777),
-                                            ),
-                                          ),
-                                          SizedBox(height: 4),
-                                          Text(
-                                            'Find your space.',
-                                            style: TextStyle(
-                                              fontSize: 24,
-                                              fontWeight: FontWeight.w600,
-                                              letterSpacing: -0.8,
-                                              color: Color(0xFF182522),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    CircleAvatar(
-                                      radius: 19,
-                                      backgroundColor: Color(0xFFD8F26A),
-                                      child: Text(
-                                        'KA',
-                                        style: TextStyle(
-                                          color: Color(0xFF25332C),
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-
-                              // Studio Match Dark Card (Buka Find Me a Studio saat diklik)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 25,
-                                ),
-                                child: GestureDetector(
-                                  onTap: _navigateToFindStudio,
-                                  child: Container(
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFF1F302F),
-                                      borderRadius: BorderRadius.circular(16),
-                                    ),
-                                    clipBehavior: Clip.antiAlias,
-                                    child: Stack(
-                                      children: [
-                                        // Dekorasi lingkaran hijau di kanan atas
-                                        Positioned(
-                                          top: -45,
-                                          right: -45,
-                                          child: Container(
-                                            width: 125,
-                                            height: 125,
-                                            decoration: const BoxDecoration(
-                                              shape: BoxShape.circle,
-                                              color: Color(0xFF385040),
-                                            ),
-                                          ),
-                                        ),
-                                        Positioned(
-                                          top: -22,
-                                          right: -22,
-                                          child: Container(
-                                            width: 75,
-                                            height: 75,
-                                            decoration: const BoxDecoration(
-                                              shape: BoxShape.circle,
-                                              color: Color(0xFF2B3E32),
-                                            ),
-                                          ),
-                                        ),
-
-                                        // Konten dalam kartu
-                                        Padding(
-                                          padding: const EdgeInsets.fromLTRB(
-                                            18,
-                                            30,
-                                            18,
-                                            28,
-                                          ),
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              const Text(
-                                                'STUDIO MATCH',
-                                                style: TextStyle(
-                                                  color: Color(0xFFD8F26A),
-                                                  fontSize: 9,
-                                                  fontWeight: FontWeight.bold,
-                                                  letterSpacing: 1.2,
-                                                ),
-                                              ),
-                                              const SizedBox(height: 14),
-                                              const Text(
-                                                'What are you\ncreating today?',
-                                                style: TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 25,
-                                                  height: 1.15,
-                                                  fontWeight: FontWeight.w600,
-                                                  letterSpacing: -0.4,
-                                                ),
-                                              ),
-                                              const SizedBox(height: 22),
-                                              Container(
-                                                height: 44,
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                      horizontal: 10,
-                                                    ),
-                                                decoration: BoxDecoration(
-                                                  color: Colors.white,
-                                                  borderRadius:
-                                                      BorderRadius.circular(14),
-                                                ),
-                                                child: Row(
-                                                  children: const [
-                                                    Icon(
-                                                      Icons.search,
-                                                      color: Color(0xFFFF775E),
-                                                      size: 20,
-                                                    ),
-                                                    SizedBox(width: 8),
-                                                    Text(
-                                                      'Location, date, people...',
-                                                      style: TextStyle(
-                                                        fontSize: 11,
-                                                        color: Colors.grey,
-                                                      ),
-                                                    ),
-                                                    Spacer(),
-                                                    Icon(
-                                                      Icons.arrow_forward_ios,
-                                                      color: Colors.grey,
-                                                      size: 13,
-                                                    ),
-                                                  ],
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-
+                              _buildHeader(),
+                              _buildStudioMatchCard(),
                               const SizedBox(height: 20),
-
-                              // Section Title: Studios nearby
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 22,
-                                ),
-                                child: Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: const [
-                                        Text(
-                                          'CURATED FOR YOU',
-                                          style: TextStyle(
-                                            fontSize: 8.5,
-                                            color: Color(0xFF777777),
-                                            letterSpacing: 1,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                        SizedBox(height: 4),
-                                        Text(
-                                          'Studios nearby',
-                                          style: TextStyle(
-                                            fontSize: 19,
-                                            fontWeight: FontWeight.w600,
-                                            letterSpacing: -0.4,
-                                            color: Color(0xFF182522),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    TextButton(
-                                      onPressed: () {
-                                        Navigator.push(
-                                          context,
-                                          MaterialPageRoute(
-                                            builder: (context) =>
-                                                const SearchResultPage(),
-                                          ),
-                                        );
-                                      },
-                                      child: const Text(
-                                        'See all',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: Color(0xFF777777),
-                                          fontWeight: FontWeight.w500,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-
+                              _buildSectionTitle(),
                               const SizedBox(height: 10),
-
-                              // Daftar Kartu Studio
-                              if (filteredStudios.isEmpty)
-                                const Padding(
-                                  padding: EdgeInsets.all(30),
-                                  child: Center(
-                                    child: Text(
-                                      'Studio tidak ditemukan.',
-                                      style: TextStyle(fontSize: 13),
-                                    ),
-                                  ),
-                                )
-                              else
-                                ...filteredStudios.map((studio) {
-                                  return Padding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      22,
-                                      0,
-                                      22,
-                                      14,
-                                    ),
-                                    child: _buildStudioCard(studio),
-                                  );
-                                }),
-
+                              _buildStudioList(),
                               const SizedBox(height: 15),
                             ],
                           ),
                         ),
                 ),
 
-                // Navigasi Bawah
-                Container(
-                  decoration: const BoxDecoration(
-                    color: Colors.white,
-                    border: Border(
-                      top: BorderSide(color: Color(0xFFEDE8E1), width: 0.8),
-                    ),
-                  ),
-                  padding: EdgeInsets.only(
-                    top: 9,
-                    bottom: MediaQuery.of(context).padding.bottom > 0
-                        ? (MediaQuery.of(context).padding.bottom * 0.7)
-                        : 8,
-                  ),
-                  child: Row(
-                    children: [
-                      _buildMenuItem(_NavIconType.home, 'Home', 0),
-                      _buildMenuItem(_NavIconType.browse, 'Browse', 1),
-                      _buildMenuItem(_NavIconType.bookings, 'My Bookings', 2),
-                      _buildMenuItem(_NavIconType.profile, 'Profile', 3),
-                    ],
-                  ),
-                ),
+                // Menampilkan navigasi bawah
+                _buildBottomNav(),
               ],
             ),
 
-            // Tombol Scroll ke Atas
-            if (showScrollTop && selectedMenu == 0)
-              Positioned(
-                right: 26,
-                bottom: 85,
-                child: Container(
-                  width: 36,
-                  height: 36,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFF182522),
-                    shape: BoxShape.circle,
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black26,
-                        blurRadius: 6,
-                        offset: Offset(0, 2),
-                      ),
-                    ],
-                  ),
-                  child: IconButton(
-                    padding: EdgeInsets.zero,
-                    onPressed: _scrollToTop,
-                    icon: const Icon(
-                      Icons.keyboard_arrow_up,
-                      color: Colors.white,
-                      size: 22,
-                    ),
-                  ),
-                ),
-              ),
+            // Menampilkan tombol kembali ke atas saat diperlukan
+            if (showScrollTop && selectedMenu == 0) _buildScrollTopButton(),
           ],
         ),
       ),
     );
   }
 
+  // Menampilkan sapaan dan avatar pengguna
+  Widget _buildHeader() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(22, 14, 22, 12),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Good morning', style: gaya(12, const Color(0xFF777777))),
+                const SizedBox(height: 4),
+                Text(
+                  'Find your space.',
+                  style: gaya(
+                    24,
+                    const Color(0xFF182522),
+                    FontWeight.w600,
+                    -0.8,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          CircleAvatar(
+            radius: 19,
+            backgroundColor: const Color(0xFFD8F26A),
+            child: Text(
+              'KA',
+              style: gaya(11, const Color(0xFF25332C), FontWeight.bold),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // Menampilkan kartu Studio Match untuk membuka halaman pencarian studio
+  Widget _buildStudioMatchCard() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 25),
+      child: GestureDetector(
+        onTap: () => Navigator.push(
+          context,
+          MaterialPageRoute(builder: (context) => const FindStudioPage()),
+        ),
+        child: Container(
+          decoration: BoxDecoration(
+            color: const Color(0xFF1F302F),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Stack(
+            children: [
+              // Menampilkan dekorasi lingkaran pada kartu
+              Positioned(
+                top: -45,
+                right: -45,
+                child: Container(
+                  width: 125,
+                  height: 125,
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Color(0xFF385040),
+                  ),
+                ),
+              ),
+              Positioned(
+                top: -22,
+                right: -22,
+                child: Container(
+                  width: 75,
+                  height: 75,
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Color(0xFF2B3E32),
+                  ),
+                ),
+              ),
+
+              // Menampilkan teks dan kolom pencarian
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 30, 18, 28),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'STUDIO MATCH',
+                      style: gaya(
+                        9,
+                        const Color(0xFFD8F26A),
+                        FontWeight.bold,
+                        1.2,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      'What are you\ncreating today?',
+                      style: gaya(
+                        25,
+                        Colors.white,
+                        FontWeight.w600,
+                        -0.4,
+                        1.15,
+                      ),
+                    ),
+                    const SizedBox(height: 22),
+                    Container(
+                      height: 44,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.search,
+                            color: Color(0xFFFF775E),
+                            size: 20,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            'Location, date, people...',
+                            style: gaya(11, Colors.grey),
+                          ),
+                          const Spacer(),
+                          const Icon(
+                            Icons.arrow_forward_ios,
+                            color: Colors.grey,
+                            size: 13,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // Menampilkan judul daftar studio dan tombol See All
+  Widget _buildSectionTitle() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 22),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'CURATED FOR YOU',
+                style: gaya(8.5, const Color(0xFF777777), FontWeight.w600, 1),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Studios nearby',
+                style: gaya(19, const Color(0xFF182522), FontWeight.w600, -0.4),
+              ),
+            ],
+          ),
+          TextButton(
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (context) => const SearchResultPage()),
+            ),
+            child: Text(
+              'See all',
+              style: gaya(12, const Color(0xFF777777), FontWeight.w500),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // READ - Menampilkan daftar studio yang berhasil diambil dari Firestore
+  Widget _buildStudioList() {
+    return FutureBuilder(
+      future: _studios,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const SizedBox(height: 140);
+        }
+
+        final List studios = (snapshot.data as List?) ?? [];
+
+        // Menampilkan pesan jika data gagal dimuat atau tidak ditemukan
+        if (studios.isEmpty) {
+          return Padding(
+            padding: const EdgeInsets.all(30),
+            child: Center(
+              child: Text(
+                snapshot.hasError
+                    ? 'Gagal memuat: ${snapshot.error}'
+                    : 'Studio tidak ditemukan.',
+                style: gaya(13),
+              ),
+            ),
+          );
+        }
+
+        // Menampilkan setiap studio dalam bentuk kartu
+        return Column(
+          children: [
+            for (final studio in studios)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 0, 22, 14),
+                child: _buildStudioCard(studio as Studio),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  // Menampilkan informasi satu studio dalam bentuk kartu
   Widget _buildStudioCard(Studio studio) {
     final isFavorite = favoriteStudios.contains(studio.id);
 
     return GestureDetector(
-      onTap: () => _navigateToDetail(studio),
+      // Membuka halaman detail studio yang dipilih
+      onTap: () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (context) => DetailPage(studio: studio)),
+      ),
       child: Card(
         margin: EdgeInsets.zero,
         elevation: 0,
@@ -432,6 +370,7 @@ class _HomePageState extends State<HomePage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            // Menampilkan foto, kategori, dan tombol favorit studio
             Stack(
               children: [
                 Image.network(
@@ -439,18 +378,16 @@ class _HomePageState extends State<HomePage> {
                   width: double.infinity,
                   height: 140,
                   fit: BoxFit.cover,
-                  errorBuilder: (context, error, stackTrace) {
-                    return Container(
-                      height: 140,
-                      width: double.infinity,
-                      color: const Color(0xFFE7E5DF),
-                      child: const Icon(
-                        Icons.photo_camera_outlined,
-                        size: 32,
-                        color: Colors.grey,
-                      ),
-                    );
-                  },
+                  errorBuilder: (context, error, stackTrace) => Container(
+                    height: 140,
+                    width: double.infinity,
+                    color: const Color(0xFFE7E5DF),
+                    child: const Icon(
+                      Icons.photo_camera_outlined,
+                      size: 32,
+                      color: Colors.grey,
+                    ),
+                  ),
                 ),
                 Positioned(
                   top: 9,
@@ -466,10 +403,10 @@ class _HomePageState extends State<HomePage> {
                     ),
                     child: Text(
                       studio.category,
-                      style: const TextStyle(
-                        fontSize: 8.5,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFF25332C),
+                      style: gaya(
+                        8.5,
+                        const Color(0xFF25332C),
+                        FontWeight.w600,
                       ),
                     ),
                   ),
@@ -487,6 +424,7 @@ class _HomePageState extends State<HomePage> {
                     child: IconButton(
                       padding: EdgeInsets.zero,
                       constraints: const BoxConstraints(),
+                      // Mengubah status favorit pada penyimpanan sementara
                       onPressed: () {
                         setState(() {
                           if (isFavorite) {
@@ -508,6 +446,8 @@ class _HomePageState extends State<HomePage> {
                 ),
               ],
             ),
+
+            // Menampilkan nama, lokasi, kapasitas, dan harga studio
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 13, 14, 14),
               child: Column(
@@ -515,11 +455,7 @@ class _HomePageState extends State<HomePage> {
                 children: [
                   Text(
                     studio.name,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF182522),
-                    ),
+                    style: gaya(14, const Color(0xFF182522), FontWeight.w600),
                   ),
                   const SizedBox(height: 5),
                   Row(
@@ -532,10 +468,7 @@ class _HomePageState extends State<HomePage> {
                       const SizedBox(width: 3),
                       Text(
                         studio.location,
-                        style: const TextStyle(
-                          fontSize: 9.5,
-                          color: Color(0xFF8A8A8A),
-                        ),
+                        style: gaya(9.5, const Color(0xFF8A8A8A)),
                       ),
                     ],
                   ),
@@ -551,18 +484,15 @@ class _HomePageState extends State<HomePage> {
                       Expanded(
                         child: Text(
                           studio.people,
-                          style: const TextStyle(
-                            fontSize: 9,
-                            color: Color(0xFF8A8A8A),
-                          ),
+                          style: gaya(9, const Color(0xFF8A8A8A)),
                         ),
                       ),
                       Text(
                         '${studio.price} ${studio.duration}',
-                        style: const TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
-                          color: Color(0xFF182522),
+                        style: gaya(
+                          10,
+                          const Color(0xFF182522),
+                          FontWeight.bold,
                         ),
                       ),
                     ],
@@ -576,7 +506,32 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _buildMenuItem(_NavIconType type, String label, int index) {
+  // Menampilkan navigasi bawah aplikasi
+  Widget _buildBottomNav() {
+    return Container(
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(top: BorderSide(color: Color(0xFFEDE8E1), width: 0.8)),
+      ),
+      padding: EdgeInsets.only(
+        top: 9,
+        bottom: MediaQuery.of(context).padding.bottom > 0
+            ? (MediaQuery.of(context).padding.bottom * 0.7)
+            : 8,
+      ),
+      child: Row(
+        children: [
+          _buildMenuItem('Home', 0),
+          _buildMenuItem('Browse', 1),
+          _buildMenuItem('My Bookings', 2),
+          _buildMenuItem('Profile', 3),
+        ],
+      ),
+    );
+  }
+
+  // Mengatur pilihan menu dan perpindahan halaman
+  Widget _buildMenuItem(String label, int index) {
     final isSelected = selectedMenu == index;
     final color = isSelected
         ? const Color(0xFFFF5E36)
@@ -585,9 +540,7 @@ class _HomePageState extends State<HomePage> {
     return Expanded(
       child: InkWell(
         onTap: () {
-          setState(() {
-            selectedMenu = index;
-          });
+          setState(() => selectedMenu = index);
           if (index == 1) {
             Navigator.push(
               context,
@@ -607,14 +560,17 @@ class _HomePageState extends State<HomePage> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _buildNavIcon(type, color),
+              CustomPaint(
+                size: const Size(22, 22),
+                painter: _MenuIconPainter(index: index, color: color),
+              ),
               const SizedBox(height: 5),
               Text(
                 label,
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                  color: color,
+                style: gaya(
+                  10,
+                  color,
+                  isSelected ? FontWeight.w700 : FontWeight.w500,
                 ),
               ),
             ],
@@ -624,181 +580,151 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _buildNavIcon(_NavIconType type, Color color) {
-    switch (type) {
-      case _NavIconType.home:
-        return CustomPaint(
-          size: const Size(22, 22),
-          painter: _HomeIconPainter(color: color),
-        );
-      case _NavIconType.browse:
-        return CustomPaint(
-          size: const Size(22, 22),
-          painter: _SearchIconPainter(color: color),
-        );
-      case _NavIconType.bookings:
-        return CustomPaint(
-          size: const Size(22, 22),
-          painter: _CalendarIconPainter(color: color),
-        );
-      case _NavIconType.profile:
-        return CustomPaint(
-          size: const Size(22, 22),
-          painter: _ProfileIconPainter(color: color),
-        );
-    }
+  // Membuat tombol untuk kembali ke bagian atas halaman
+  Widget _buildScrollTopButton() {
+    return Positioned(
+      right: 26,
+      bottom: 85,
+      child: Container(
+        width: 36,
+        height: 36,
+        decoration: const BoxDecoration(
+          color: Color(0xFF182522),
+          shape: BoxShape.circle,
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black26,
+              blurRadius: 6,
+              offset: Offset(0, 2),
+            ),
+          ],
+        ),
+        child: IconButton(
+          padding: EdgeInsets.zero,
+          onPressed: () => scrollController.animateTo(
+            0,
+            duration: const Duration(milliseconds: 350),
+            curve: Curves.easeOut,
+          ),
+          icon: const Icon(
+            Icons.keyboard_arrow_up,
+            color: Colors.white,
+            size: 22,
+          ),
+        ),
+      ),
+    );
   }
 }
 
-enum _NavIconType { home, browse, bookings, profile }
-
-class _HomeIconPainter extends CustomPainter {
+// Menggambar ikon untuk setiap menu navigasi bawah
+class _MenuIconPainter extends CustomPainter {
+  final int index;
   final Color color;
-  _HomeIconPainter({required this.color});
+
+  _MenuIconPainter({required this.index, required this.color});
 
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()
+    final garis = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.8
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
 
-    final w = size.width;
-    final h = size.height;
-
-    // Outer house outline: triangle roof + walls + floor
-    final path = Path();
-    path.moveTo(w * 0.5, h * 0.10);
-    path.lineTo(w * 0.12, h * 0.44);
-    path.lineTo(w * 0.20, h * 0.44);
-    path.lineTo(w * 0.20, h * 0.92);
-    path.lineTo(w * 0.80, h * 0.92);
-    path.lineTo(w * 0.80, h * 0.44);
-    path.lineTo(w * 0.88, h * 0.44);
-    path.close();
-    canvas.drawPath(path, paint);
-
-    // Inner door
-    final door = Path();
-    door.moveTo(w * 0.39, h * 0.92);
-    door.lineTo(w * 0.39, h * 0.60);
-    door.lineTo(w * 0.61, h * 0.60);
-    door.lineTo(w * 0.61, h * 0.92);
-    canvas.drawPath(door, paint);
+    if (index == 0) gambarRumah(canvas, size, garis);
+    if (index == 1) gambarCari(canvas, size, garis);
+    if (index == 2) gambarKalender(canvas, size, garis);
+    if (index == 3) gambarProfil(canvas, size, garis);
   }
 
-  @override
-  bool shouldRepaint(covariant _HomeIconPainter oldDelegate) =>
-      oldDelegate.color != color;
-}
+  // Menggambar ikon Home
+  void gambarRumah(Canvas canvas, Size s, Paint garis) {
+    final atapDanDinding = Path()
+      ..moveTo(s.width * 0.5, s.height * 0.10)
+      ..lineTo(s.width * 0.12, s.height * 0.44)
+      ..lineTo(s.width * 0.20, s.height * 0.44)
+      ..lineTo(s.width * 0.20, s.height * 0.92)
+      ..lineTo(s.width * 0.80, s.height * 0.92)
+      ..lineTo(s.width * 0.80, s.height * 0.44)
+      ..lineTo(s.width * 0.88, s.height * 0.44)
+      ..close();
 
-class _SearchIconPainter extends CustomPainter {
-  final Color color;
-  _SearchIconPainter({required this.color});
+    final pintu = Path()
+      ..moveTo(s.width * 0.39, s.height * 0.92)
+      ..lineTo(s.width * 0.39, s.height * 0.60)
+      ..lineTo(s.width * 0.61, s.height * 0.60)
+      ..lineTo(s.width * 0.61, s.height * 0.92);
 
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.8
-      ..strokeCap = StrokeCap.round;
+    canvas.drawPath(atapDanDinding, garis);
+    canvas.drawPath(pintu, garis);
+  }
 
-    final w = size.width;
-    final h = size.height;
-
-    // Glass circle
-    canvas.drawCircle(Offset(w * 0.44, h * 0.44), w * 0.27, paint);
-
-    // Handle
+  // Menggambar ikon Browse atau pencarian
+  void gambarCari(Canvas canvas, Size s, Paint garis) {
+    canvas.drawCircle(
+      Offset(s.width * 0.44, s.height * 0.44),
+      s.width * 0.27,
+      garis,
+    );
     canvas.drawLine(
-      Offset(w * 0.63, h * 0.63),
-      Offset(w * 0.86, h * 0.86),
-      paint,
+      Offset(s.width * 0.63, s.height * 0.63),
+      Offset(s.width * 0.86, s.height * 0.86),
+      garis,
     );
   }
 
-  @override
-  bool shouldRepaint(covariant _SearchIconPainter oldDelegate) =>
-      oldDelegate.color != color;
-}
-
-class _CalendarIconPainter extends CustomPainter {
-  final Color color;
-  _CalendarIconPainter({required this.color});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.8
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-
-    final w = size.width;
-    final h = size.height;
-
-    // Body
-    final rrect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(w * 0.15, h * 0.22, w * 0.70, h * 0.70),
+  // Menggambar ikon My Bookings
+  void gambarKalender(Canvas canvas, Size s, Paint garis) {
+    final kotak = RRect.fromRectAndRadius(
+      Rect.fromLTWH(
+        s.width * 0.15,
+        s.height * 0.22,
+        s.width * 0.70,
+        s.height * 0.70,
+      ),
       const Radius.circular(3.5),
     );
-    canvas.drawRRect(rrect, paint);
-
-    // 2 Top Rings
+    canvas.drawRRect(kotak, garis);
     canvas.drawLine(
-      Offset(w * 0.34, h * 0.10),
-      Offset(w * 0.34, h * 0.25),
-      paint,
+      Offset(s.width * 0.34, s.height * 0.10),
+      Offset(s.width * 0.34, s.height * 0.25),
+      garis,
     );
     canvas.drawLine(
-      Offset(w * 0.66, h * 0.10),
-      Offset(w * 0.66, h * 0.25),
-      paint,
+      Offset(s.width * 0.66, s.height * 0.10),
+      Offset(s.width * 0.66, s.height * 0.25),
+      garis,
     );
-
-    // Header divider line
     canvas.drawLine(
-      Offset(w * 0.15, h * 0.42),
-      Offset(w * 0.85, h * 0.42),
-      paint,
+      Offset(s.width * 0.15, s.height * 0.42),
+      Offset(s.width * 0.85, s.height * 0.42),
+      garis,
     );
   }
 
-  @override
-  bool shouldRepaint(covariant _CalendarIconPainter oldDelegate) =>
-      oldDelegate.color != color;
-}
-
-class _ProfileIconPainter extends CustomPainter {
-  final Color color;
-  _ProfileIconPainter({required this.color});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.8
-      ..strokeCap = StrokeCap.round;
-
-    final w = size.width;
-    final h = size.height;
-
-    // Head
-    canvas.drawCircle(Offset(w * 0.5, h * 0.34), w * 0.18, paint);
-
-    // Shoulders
-    final path = Path();
-    path.moveTo(w * 0.18, h * 0.90);
-    path.cubicTo(w * 0.20, h * 0.63, w * 0.80, h * 0.63, w * 0.82, h * 0.90);
-    canvas.drawPath(path, paint);
+  // Menggambar ikon Profile
+  void gambarProfil(Canvas canvas, Size s, Paint garis) {
+    canvas.drawCircle(
+      Offset(s.width * 0.5, s.height * 0.34),
+      s.width * 0.18,
+      garis,
+    );
+    final bahu = Path()
+      ..moveTo(s.width * 0.18, s.height * 0.90)
+      ..cubicTo(
+        s.width * 0.20,
+        s.height * 0.63,
+        s.width * 0.80,
+        s.height * 0.63,
+        s.width * 0.82,
+        s.height * 0.90,
+      );
+    canvas.drawPath(bahu, garis);
   }
 
   @override
-  bool shouldRepaint(covariant _ProfileIconPainter oldDelegate) =>
-      oldDelegate.color != color;
+  bool shouldRepaint(covariant _MenuIconPainter old) =>
+      old.color != color || old.index != index;
 }

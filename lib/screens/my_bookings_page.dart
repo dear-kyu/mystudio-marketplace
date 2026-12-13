@@ -1,8 +1,9 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
 import 'booking_confirmed_page.dart';
 
-// Isi halaman My Bookings (ditampilkan di dalam HomeScreen)
+// Isi halaman My Bookings (ditampilkan di dalam HomePage)
 class MyBookingsContent extends StatefulWidget {
   const MyBookingsContent({super.key});
 
@@ -14,7 +15,61 @@ class _MyBookingsContentState extends State<MyBookingsContent> {
   // 0 = Upcoming, 1 = Past, 2 = Cancelled
   int selectedTab = 0;
 
-  final List<String> tabs = ['Upcoming', 'Past', 'Cancelled'];
+  final List tabs = ['Upcoming', 'Past', 'Cancelled'];
+
+  // Menentukan status reservasi yang ditampilkan pada setiap tab
+  static const status = [
+    ['PENDING', 'CONFIRMED'],
+    ['COMPLETED', 'EXPIRED'],
+    ['CANCELLED'],
+  ];
+
+  // READ: mengambil daftar reservasi milik customer dari Firestore
+  late final Stream _reservations = getReservations();
+
+  // UPDATE: sesuai method Customer.cancelReservation(reservationId) pada Class Diagram
+  Future cancelReservation(String reservationId) async {
+    await db.collection('reservations').doc(reservationId).update({
+      'status': 'CANCELLED',
+      'cancelledAt': DateTime.now().toIso8601String(),
+    });
+  }
+
+  // DELETE: menghapus riwayat reservasi yang sudah dibatalkan dari Firestore
+  Future deleteReservation(String reservationId) async {
+    await db.collection('reservations').doc(reservationId).delete();
+  }
+
+  // Mengatur proses konfirmasi pembatalan atau penghapusan reservasi
+  // Tekan lama kartu: Upcoming = batalkan, Cancelled = hapus
+  Future _tekanLama(Map b) async {
+    if (selectedTab == 1) return;
+    final hapus = b['status'] == 'CANCELLED';
+
+    final yakin = await showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(hapus ? 'Delete history?' : 'Cancel booking?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('No'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Yes'),
+          ),
+        ],
+      ),
+    );
+    if (yakin != true) return;
+
+    if (hapus) {
+      await deleteReservation(b['reservationId']);
+    } else {
+      await cancelReservation(b['reservationId']);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -55,25 +110,48 @@ class _MyBookingsContentState extends State<MyBookingsContent> {
 
           const SizedBox(height: 16),
 
-          // Isi tab
-          if (selectedTab == 0)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 22),
-              child: _buildBookingCard(),
-            )
-          else
-            Padding(
-              padding: const EdgeInsets.all(40),
-              child: Center(
-                child: Text(
-                  'No ${tabs[selectedTab].toLowerCase()} bookings.',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: Color(0xFF777777),
+          // READ: menampilkan seluruh data reservasi dari Firestore sesuai tab yang dipilih
+          StreamBuilder(
+            stream: _reservations,
+            builder: (context, snapshot) {
+              if (!snapshot.hasData && !snapshot.hasError) {
+                return const SizedBox.shrink();
+              }
+              final List semua = (snapshot.data as List?) ?? [];
+              final data = semua
+                  .where((b) => status[selectedTab].contains(b['status']))
+                  .toList();
+
+              if (data.isEmpty) {
+                return Padding(
+                  padding: const EdgeInsets.all(40),
+                  child: Center(
+                    child: Text(
+                      snapshot.hasError
+                          ? 'Gagal memuat: ${snapshot.error}'
+                          : 'No ${tabs[selectedTab].toLowerCase()} bookings.',
+                      style: gaya(12, abu),
+                    ),
                   ),
+                );
+              }
+
+              return Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 22),
+                child: Column(
+                  children: [
+                    for (final (i, b) in data.indexed) ...[
+                      if (i > 0) const SizedBox(height: 14),
+                      GestureDetector(
+                        onLongPress: () => _tekanLama(b),
+                        child: _buildBookingCard(b),
+                      ),
+                    ],
+                  ],
                 ),
-              ),
-            ),
+              );
+            },
+          ),
 
           const SizedBox(height: 20),
         ],
@@ -81,7 +159,7 @@ class _MyBookingsContentState extends State<MyBookingsContent> {
     );
   }
 
-  // Satu tab
+  // Mengatur perpindahan tab berdasarkan pilihan customer
   Widget _buildTab(int index) {
     final isSelected = selectedTab == index;
 
@@ -118,19 +196,21 @@ class _MyBookingsContentState extends State<MyBookingsContent> {
     );
   }
 
-  // Kartu booking
-  Widget _buildBookingCard() {
+  // Menampilkan detail reservasi dalam bentuk kartu
+  Widget _buildBookingCard(Map b) {
+    final tanggal = '${b['tanggal']}'.split(' '); // ['23', 'May']
+
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFFEAE9E5)),
+        border: Border.all(color: pinggir),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Badge CONFIRMED dan kode booking
+          // Status dan kode booking
           Row(
             children: [
               Container(
@@ -139,60 +219,46 @@ class _MyBookingsContentState extends State<MyBookingsContent> {
                   color: const Color(0xFFE3F4EA),
                   borderRadius: BorderRadius.circular(20),
                 ),
-                child: const Text(
-                  'CONFIRMED',
-                  style: TextStyle(
-                    fontSize: 7.5,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: 0.5,
-                    color: Color(0xFF2E7D52),
+                child: Text(
+                  b['status'],
+                  style: gaya(
+                    7.5,
+                    const Color(0xFF2E7D52),
+                    FontWeight.bold,
+                    0.5,
                   ),
                 ),
               ),
               const Spacer(),
-              const Text(
-                '#MYS-2048',
-                style: TextStyle(fontSize: 8, color: Color(0xFF999999)),
+              Text(
+                '#${b['reservationId']}',
+                style: gaya(8, const Color(0xFF999999)),
               ),
             ],
           ),
-
           const SizedBox(height: 10),
 
-          // Foto studio
+          // Foto dan nama studio
           ClipRRect(
             borderRadius: BorderRadius.circular(12),
             child: Image.network(
-              'https://images.unsplash.com/photo-1586232702178-f044c5f4d4b7?auto=format&fit=crop&w=1000&q=85',
+              b['studioImage'],
               width: double.infinity,
               height: 120,
               fit: BoxFit.cover,
-              errorBuilder: (context, error, stackTrace) {
-                return Container(
-                  height: 120,
-                  width: double.infinity,
-                  color: const Color(0xFFE7E5DF),
-                  child: const Icon(Icons.photo_camera_outlined),
-                );
-              },
+              errorBuilder: (context, error, stackTrace) => Container(
+                height: 120,
+                width: double.infinity,
+                color: const Color(0xFFE7E5DF),
+                child: const Icon(Icons.photo_camera_outlined),
+              ),
             ),
           ),
-
           const SizedBox(height: 12),
-
-          // Nama studio
-          const Text(
-            'Atelier Kecil',
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              color: Color(0xFF182522),
-            ),
-          ),
-
+          Text(b['studioName'], style: gaya(16, gelap, FontWeight.w600)),
           const SizedBox(height: 10),
 
-          // Tanggal + jam + lokasi
+          // Tanggal, jam, lokasi
           Row(
             children: [
               Container(
@@ -202,88 +268,74 @@ class _MyBookingsContentState extends State<MyBookingsContent> {
                   color: const Color(0xFFFFE9E3),
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: const Column(
+                child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Text(
-                      '23',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFFFF775E),
-                      ),
+                      tanggal.first,
+                      style: gaya(15, oranye, FontWeight.bold),
                     ),
                     Text(
-                      'MAY',
-                      style: TextStyle(
-                        fontSize: 7,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFFFF775E),
-                      ),
+                      tanggal.last.toUpperCase(),
+                      style: gaya(7, oranye, FontWeight.w600),
                     ),
                   ],
                 ),
               ),
               const SizedBox(width: 10),
-              const Expanded(
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Friday, 11:00–13:00',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFF182522),
-                      ),
+                      '${b['hari']}, ${b['jam']}',
+                      style: gaya(11, gelap, FontWeight.w600),
                     ),
-                    SizedBox(height: 3),
+                    const SizedBox(height: 3),
                     Text(
-                      'Kemang, South Jakarta',
-                      style: TextStyle(fontSize: 9, color: Color(0xFF777777)),
+                      '${b['studioLocation']}'.split(' · ').last,
+                      style: gaya(9, abu),
                     ),
                   ],
                 ),
               ),
             ],
           ),
-
           const SizedBox(height: 12),
 
-          // Tombol Open Booking Guide
+          // Membuka halaman Booking Guide berdasarkan ID reservasi
           Align(
             alignment: Alignment.centerRight,
             child: InkWell(
               borderRadius: BorderRadius.circular(10),
-              onTap: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (context) => const BookingConfirmedPage(),
-                  ),
-                );
-              },
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) =>
+                      BookingConfirmedPage(reservationId: b['reservationId']),
+                ),
+              ),
               child: Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 14,
                   vertical: 11,
                 ),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF182522),
+                  color: gelap,
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: const Row(
+                child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.chevron_right, color: Colors.white, size: 16),
-                    SizedBox(width: 6),
+                    const Icon(
+                      Icons.chevron_right,
+                      color: Colors.white,
+                      size: 16,
+                    ),
+                    const SizedBox(width: 6),
                     Text(
                       'Open Booking Guide',
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
-                      ),
+                      style: gaya(10, Colors.white, FontWeight.bold),
                     ),
                   ],
                 ),
