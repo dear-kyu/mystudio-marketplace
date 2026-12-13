@@ -1,30 +1,273 @@
 import 'package:flutter/material.dart';
 
+import '../models/reservation.dart';
+import '../services/firestore_service.dart';
 import 'payment.dart';
 
-class BookingSummaryPage extends StatelessWidget {
+class BookingSummaryPage extends StatefulWidget {
+  final String studioId;
   final String studioName;
   final String studioLocation;
   final String dateText;
-  final String timeText;
-  final String durationText;
+  final String startTime;
+  final String endTime;
+  final int durationHours;
   final String guestsText;
   final int rentalPrice;
   final int serviceFee;
   final String studioImage;
+  final String? reservationId;
 
   const BookingSummaryPage({
     super.key,
+    this.studioId = 'studio_1',
     this.studioName = 'Atelier Kecil',
     this.studioLocation = 'Nadia Studio · Kemang',
-    this.dateText = 'Friday, 23 May 2025',
-    this.timeText = '11:00–13:00',
-    this.durationText = '2 hours',
+    this.dateText = 'Fri, 23 May',
+    this.startTime = '11:00',
+    this.endTime = '13:00',
+    this.durationHours = 2,
     this.guestsText = '4 people',
     this.rentalPrice = 90000,
     this.serviceFee = 5000,
-    this.studioImage = 'https://images.unsplash.com/photo-1586232702178-f044c5f4d4b7?auto=format&fit=crop&w=1000&q=85',
+    this.studioImage =
+        'https://images.unsplash.com/photo-1586232702178-f044c5f4d4b7?auto=format&fit=crop&w=1000&q=85',
+    this.reservationId,
   });
+
+  @override
+  State<BookingSummaryPage> createState() => _BookingSummaryPageState();
+}
+
+class _BookingSummaryPageState extends State<BookingSummaryPage> {
+  final FirestoreService _firestoreService = FirestoreService();
+
+  String? _reservationId;
+  ReservationStatus _status = ReservationStatus.PENDING;
+  bool _isSaving = false;
+
+  late String _dateText;
+  late String _startTime;
+  late String _endTime;
+  late int _durationHours;
+  late String _guestsText;
+  late int _rentalPrice;
+
+  @override
+  void initState() {
+    super.initState();
+    _reservationId = widget.reservationId;
+    _dateText = widget.dateText;
+    _startTime = widget.startTime;
+    _endTime = widget.endTime;
+    _durationHours = widget.durationHours;
+    _guestsText = widget.guestsText;
+    _rentalPrice = widget.rentalPrice;
+
+    if (_reservationId != null && _reservationId!.isNotEmpty) {
+      _loadReservationFromFirestore();
+    }
+  }
+
+  String _calculateEndTime(String start, int hours) {
+    final parts = start.split(':');
+    final startH = int.tryParse(parts[0]) ?? 11;
+    final startM = parts.length > 1 ? parts[1] : '00';
+    final endH = startH + hours;
+    return '${endH.toString().padLeft(2, '0')}:$startM';
+  }
+
+  // Ambil ulang data booking dari Firestore kalau halaman dibuka pakai reservationId
+  Future<void> _loadReservationFromFirestore() async {
+    if (_reservationId == null) return;
+    final data = await _firestoreService.getReservationById(_reservationId!);
+    if (data == null || !mounted) return;
+    setState(() {
+      _dateText = data.date;
+      _startTime = data.startTime;
+      _endTime = data.endTime;
+      _durationHours = data.durationHours;
+      _guestsText = data.guestsText;
+      _rentalPrice = data.rentalPrice;
+      _status = data.status;
+    });
+  }
+
+  // Cek slot masih kosong atau nggak, terus simpan booking (status PENDING) ke Firestore
+  Future<bool> _saveToFirestore() async {
+    if (_reservationId != null) return true;
+
+    setState(() => _isSaving = true);
+    try {
+      final available = await _firestoreService.isSlotAvailable(
+        widget.studioId,
+        _dateText,
+        _startTime,
+        _endTime,
+      );
+      if (!available) {
+        if (!mounted) return false;
+        setState(() => _isSaving = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Sorry, this time slot is no longer available.'),
+          ),
+        );
+        return false;
+      }
+
+      final totalPayment = _rentalPrice + widget.serviceFee;
+      final now = DateTime.now();
+      final newReservation = Reservation(
+        reservationId: '',
+        studioId: widget.studioId,
+        date: _dateText,
+        startTime: _startTime,
+        endTime: _endTime,
+        rentalPrice: _rentalPrice,
+        serviceFee: widget.serviceFee,
+        totalPrice: totalPayment,
+        status: _status,
+        createdAt: now,
+        expiresAt: now.add(const Duration(minutes: 15)),
+        studioName: widget.studioName,
+        studioLocation: widget.studioLocation,
+        studioImage: widget.studioImage,
+        durationHours: _durationHours,
+        guestsText: _guestsText,
+      );
+      final saved = await _firestoreService.createReservation(newReservation);
+      if (!mounted) return false;
+      setState(() {
+        _reservationId = saved.reservationId;
+        _isSaving = false;
+      });
+      return true;
+    } catch (_) {
+      if (!mounted) return false;
+      setState(() => _isSaving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Unable to process booking. Please try again.'),
+        ),
+      );
+      return false;
+    }
+  }
+
+  // Popup buat ubah durasi atau jumlah tamu sebelum slot di-hold
+  Future<void> _showEditDialog() async {
+    int tempDuration = _durationHours;
+    final guestsController = TextEditingController(text: _guestsText);
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Edit Booking'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Duration (hours)',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 6),
+              DropdownButton<int>(
+                value: tempDuration,
+                isExpanded: true,
+                items: [1, 2, 3, 4]
+                    .map(
+                      (h) => DropdownMenuItem(
+                        value: h,
+                        child: Text('$h ${h == 1 ? 'hour' : 'hours'}'),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (val) {
+                  if (val != null) {
+                    setDialogState(() => tempDuration = val);
+                  }
+                },
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: guestsController,
+                decoration: const InputDecoration(
+                  labelText: 'Guests',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            if (_reservationId != null)
+              TextButton(
+                onPressed: () {
+                  Navigator.pop(ctx, false);
+                  _cancelBooking();
+                },
+                style: TextButton.styleFrom(
+                  foregroundColor: Colors.red.shade700,
+                ),
+                child: const Text('Cancel Booking'),
+              ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Close'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (saved == true) {
+      final hourlyRate = widget.rentalPrice ~/
+          (widget.durationHours > 0 ? widget.durationHours : 2);
+      setState(() {
+        _durationHours = tempDuration;
+        _endTime = _calculateEndTime(_startTime, _durationHours);
+        _rentalPrice = hourlyRate * _durationHours;
+        if (guestsController.text.trim().isNotEmpty) {
+          _guestsText = guestsController.text.trim();
+        }
+      });
+      if (_reservationId != null) {
+        await _saveToFirestore();
+      }
+    }
+    guestsController.dispose();
+  }
+
+  // Ubah status booking jadi CANCELLED di Firestore kalau user batalin
+  Future<void> _cancelBooking() async {
+    if (_reservationId == null) return;
+    setState(() => _isSaving = true);
+    try {
+      await _firestoreService.updateReservation(_reservationId!, {
+        'status': ReservationStatus.CANCELLED.name,
+        'cancelledAt': DateTime.now().toIso8601String(),
+      });
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Booking cancelled.')),
+      );
+      Navigator.pop(context);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isSaving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Unable to cancel booking. Please try again.'),
+        ),
+      );
+    }
+  }
 
   static const Color orange = Color(0xFFFF5E36);
   static const Color darkText = Color(0xFF16221F);
@@ -46,7 +289,7 @@ class BookingSummaryPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final totalPayment = rentalPrice + serviceFee;
+    final totalPayment = _rentalPrice + widget.serviceFee;
 
     final header = Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -142,7 +385,7 @@ class BookingSummaryPage extends StatelessWidget {
           ClipRRect(
             borderRadius: BorderRadius.circular(12),
             child: Image.network(
-              studioImage,
+              widget.studioImage,
               width: 72,
               height: 72,
               fit: BoxFit.cover,
@@ -183,7 +426,7 @@ class BookingSummaryPage extends StatelessWidget {
                 ),
                 const SizedBox(height: 5),
                 Text(
-                  studioName,
+                  widget.studioName,
                   style: const TextStyle(
                     fontSize: 16.5,
                     fontWeight: FontWeight.w700,
@@ -192,7 +435,7 @@ class BookingSummaryPage extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  studioLocation,
+                  widget.studioLocation,
                   style: const TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -215,7 +458,7 @@ class BookingSummaryPage extends StatelessWidget {
           _buildDetailRow(
             icon: Icons.calendar_today_outlined,
             label: 'DATE',
-            value: dateText,
+            value: _dateText,
           ),
           const Divider(
             height: 1,
@@ -226,7 +469,29 @@ class BookingSummaryPage extends StatelessWidget {
           _buildDetailRow(
             icon: Icons.access_time_outlined,
             label: 'TIME & DURATION',
-            value: '$timeText · $durationText',
+            value:
+                '$_startTime–$_endTime · $_durationHours ${_durationHours == 1 ? 'hour' : 'hours'}',
+            trailing: _reservationId == null
+                ? TextButton(
+                    onPressed: _isSaving ? null : _showEditDialog,
+                    style: TextButton.styleFrom(
+                      foregroundColor: orange,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: const Text(
+                      'Edit',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  )
+                : null,
           ),
           const Divider(
             height: 1,
@@ -237,7 +502,7 @@ class BookingSummaryPage extends StatelessWidget {
           _buildDetailRow(
             icon: Icons.people_outline,
             label: 'GUESTS',
-            value: guestsText,
+            value: _guestsText,
           ),
         ],
       ),
@@ -304,11 +569,12 @@ class BookingSummaryPage extends StatelessWidget {
       child: Column(
         children: [
           _buildPriceRow(
-            label: 'Studio rental · $durationText',
-            amount: rentalPrice,
+            label:
+                'Studio rental · $_durationHours ${_durationHours == 1 ? 'hour' : 'hours'}',
+            amount: _rentalPrice,
           ),
           const SizedBox(height: 10),
-          _buildPriceRow(label: 'Service fee', amount: serviceFee),
+          _buildPriceRow(label: 'Service fee', amount: widget.serviceFee),
           const SizedBox(height: 13),
           const Divider(
             height: 1,
@@ -379,14 +645,18 @@ class BookingSummaryPage extends StatelessWidget {
       width: double.infinity,
       height: 52,
       child: ElevatedButton(
-        onPressed: () {
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (context) => const PaymentPage(),
-            ),
-          );
-        },
+        onPressed: _isSaving
+            ? null
+            : () async {
+                final ok = await _saveToFirestore();
+                if (!ok || !context.mounted) return;
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) => const PaymentPage(),
+                  ),
+                );
+              },
         style: ElevatedButton.styleFrom(
           backgroundColor: orange,
           foregroundColor: Colors.white,
@@ -395,20 +665,29 @@ class BookingSummaryPage extends StatelessWidget {
             borderRadius: BorderRadius.circular(16),
           ),
         ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: const [
-            Text(
-              'Hold slot & pay',
-              style: TextStyle(
-                fontSize: 15.5,
-                fontWeight: FontWeight.w700,
+        child: _isSaving
+            ? const SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: Colors.white,
+                ),
+              )
+            : Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: const [
+                  Text(
+                    'Hold slot & pay',
+                    style: TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  SizedBox(width: 6),
+                  Icon(Icons.chevron_right, size: 18),
+                ],
               ),
-            ),
-            SizedBox(width: 6),
-            Icon(Icons.chevron_right, size: 18),
-          ],
-        ),
       ),
     );
   }
@@ -438,6 +717,7 @@ class BookingSummaryPage extends StatelessWidget {
     required IconData icon,
     required String label,
     required String value,
+    Widget? trailing,
   }) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -453,29 +733,32 @@ class BookingSummaryPage extends StatelessWidget {
             child: Icon(icon, size: 17, color: const Color(0xFF262A28)),
           ),
           const SizedBox(width: 12),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                label,
-                style: const TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 1.0,
-                  color: greyText,
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: const TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 1.0,
+                    color: greyText,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                value,
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: darkText,
+                const SizedBox(height: 3),
+                Text(
+                  value,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: darkText,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
+          ?trailing,
         ],
       ),
     );
