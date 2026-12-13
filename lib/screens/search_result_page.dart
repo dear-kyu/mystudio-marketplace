@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/studio.dart';
+import '../services/firestore_service.dart';
 import 'detail_page.dart';
 
 class SearchResultPage extends StatefulWidget {
@@ -24,7 +25,7 @@ class SearchResultPage extends StatefulWidget {
 }
 
 class _SearchResultPageState extends State<SearchResultPage> {
-  final Set<int> _favoriteIndexes = {};
+  final Set<String> _favoriteStudioIds = {};
 
   String _selectedSort = 'Best match';
   final List<String> _sortOptions = [
@@ -36,11 +37,14 @@ class _SearchResultPageState extends State<SearchResultPage> {
   final ScrollController _scrollController = ScrollController();
   bool _showBackToTopButton = false;
 
-  final List<Studio> _studios = dummyStudios;
+  final FirestoreService _firestoreService = FirestoreService();
+  List<Studio> _studios = [];
+  bool _isLoading = true;
 
   @override
   void initState() {
     super.initState();
+    _loadStudios();
     _scrollController.addListener(() {
       if (_scrollController.offset >= 200) {
         if (!_showBackToTopButton) {
@@ -56,6 +60,51 @@ class _SearchResultPageState extends State<SearchResultPage> {
         }
       }
     });
+  }
+
+  // Ambil data studio dari Firestore sesuai filter pencarian user
+  Future<void> _loadStudios() async {
+    try {
+      final parsedPeople = int.tryParse(
+        widget.people.replaceAll(RegExp(r'[^0-9]'), ''),
+      );
+      final filter = StudioFilter(
+        city: widget.location,
+        cooling: widget.cooling,
+        minCapacity: parsedPeople,
+      );
+      final studios = await _firestoreService.getStudios(filter: filter);
+      if (!mounted) return;
+      setState(() {
+        _studios = studios;
+        _sortStudios();
+        _isLoading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _studios = [];
+        _isLoading = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Failed to load studios. Please try again.')),
+      );
+    }
+  }
+
+  // Urutkan daftar studio sesuai pilihan dropdown (termurah, termahal, atau default)
+  void _sortStudios() {
+    if (_selectedSort == 'Price: Low to High') {
+      _studios.sort(
+        (a, b) => a.basePricePer2Hours.compareTo(b.basePricePer2Hours),
+      );
+    } else if (_selectedSort == 'Price: High to Low') {
+      _studios.sort(
+        (a, b) => b.basePricePer2Hours.compareTo(a.basePricePer2Hours),
+      );
+    } else {
+      _studios.sort((a, b) => a.id.compareTo(b.id));
+    }
   }
 
   @override
@@ -331,10 +380,12 @@ class _SearchResultPageState extends State<SearchResultPage> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    // Teks Total Studio
-                    const Text(
-                      '12 studios found',
-                      style: TextStyle(
+                    // Teks Total Studio / Status Loading
+                    Text(
+                      _isLoading
+                          ? 'Finding studios...'
+                          : '${_studios.length} studios found',
+                      style: const TextStyle(
                         fontSize: 22,
                         fontWeight: FontWeight.w800,
                         letterSpacing: -0.4,
@@ -348,6 +399,8 @@ class _SearchResultPageState extends State<SearchResultPage> {
                         alignment: AlignmentDirectional.centerEnd,
                         borderRadius: BorderRadius.circular(14),
                         dropdownColor: Colors.white,
+                        // Biar dropdown nggak jadi abu-abu pas habis dipilih
+                        focusColor: Colors.transparent,
                         elevation: 3,
                         icon: const Icon(
                           Icons.keyboard_arrow_down,
@@ -392,6 +445,7 @@ class _SearchResultPageState extends State<SearchResultPage> {
                           if (newValue != null) {
                             setState(() {
                               _selectedSort = newValue;
+                              _sortStudios();
                             });
                           }
                         },
@@ -430,7 +484,16 @@ class _SearchResultPageState extends State<SearchResultPage> {
                 const SizedBox(height: 18),
 
                 // Daftar Studio Cards: 2 Kolom di Tablet, 1 Kolom di HP
-                if (isTablet) ...[
+                if (_isLoading)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 48),
+                    child: Center(
+                      child: CircularProgressIndicator(
+                        color: Color(0xFFFF5E36),
+                      ),
+                    ),
+                  )
+                else if (isTablet) ...[
                   for (int i = 0; i < _studios.length; i += 2)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 18),
@@ -457,20 +520,21 @@ class _SearchResultPageState extends State<SearchResultPage> {
 
                 const SizedBox(height: 10),
 
-                // Teks Keterangan Footer di Bawah Halaman
-                const Center(
-                  child: Text(
-                    'Results are based on your request. Select a studio to view its details before\nchecking the schedule.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: Color(0xFF333333),
-                      height: 1.4,
-                      letterSpacing: -0.15,
+                // Teks Keterangan Footer di Bawah Halaman (tampil setelah data dimuat)
+                if (!_isLoading) ...[
+                  const Center(
+                    child: Text(
+                      'You’ve reached the end of the results.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: Color(0xFF7A7873),
+                        height: 1.4,
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 16),
+                  const SizedBox(height: 16),
+                ],
               ],
             ),
           ),
@@ -479,7 +543,10 @@ class _SearchResultPageState extends State<SearchResultPage> {
 
   // Fungsi Pembuat Kartu Studio (Studio Card)
   Widget _buildStudioCard(Studio studio, int index) {
-    final isFavorite = _favoriteIndexes.contains(index);
+    final studioKey = studio.studioId.isNotEmpty
+        ? studio.studioId
+        : 'studio_${studio.id}';
+    final isFavorite = _favoriteStudioIds.contains(studioKey);
 
     return GestureDetector(
       onTap: () => _navigateToDetail(studio),
@@ -580,9 +647,9 @@ class _SearchResultPageState extends State<SearchResultPage> {
                         onPressed: () {
                           setState(() {
                             if (isFavorite) {
-                              _favoriteIndexes.remove(index);
+                              _favoriteStudioIds.remove(studioKey);
                             } else {
-                              _favoriteIndexes.add(index);
+                              _favoriteStudioIds.add(studioKey);
                             }
                           });
                         },

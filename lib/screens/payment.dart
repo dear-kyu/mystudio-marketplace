@@ -260,7 +260,6 @@ class _Header extends StatelessWidget {
             ),
             onPressed: () {
               Navigator.pop(context);
-              Navigator.pop(context);
             },
           ),
         ),

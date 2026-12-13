@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/studio.dart';
+import '../services/firestore_service.dart';
 import 'booking_summary_page.dart';
 
 class AvailabilityPage extends StatefulWidget {
@@ -13,7 +14,7 @@ class AvailabilityPage extends StatefulWidget {
   const AvailabilityPage({
     super.key,
     this.studio,
-    this.initialDateText = 'Fri, 23 May',
+    this.initialDateText,
     this.initialTime = '11:00',
     this.initialDuration = 2,
     this.availableDurations,
@@ -31,18 +32,16 @@ class _AvailabilityPageState extends State<AvailabilityPage> {
   late String _selectedTime;
   late int _selectedDuration;
 
-  // Time Slots
-  final List<Map<String, dynamic>> _timeSlots = [
-    {'time': '09:00', 'available': false},
-    {'time': '10:00', 'available': true},
-    {'time': '11:00', 'available': true},
-    {'time': '12:00', 'available': true},
-    {'time': '13:00', 'available': true},
-    {'time': '14:00', 'available': true},
-  ];
+  // Time Slots (di-generate otomatis dari openTime..closeTime Studio)
+  late final List<Map<String, dynamic>> _timeSlots;
 
   // Duration Options (in hours)
   late final List<int> _durations;
+
+  final FirestoreService _firestoreService = FirestoreService();
+  List<Map<String, String>> _bookedRanges = [];
+  bool _isLoadingSlots = true;
+  bool _hasLoadError = false;
 
   static const Color primaryOrange = Color(0xFFFF5E36);
   static const Color darkInk = Color(0xFF16221F);
@@ -56,7 +55,8 @@ class _AvailabilityPageState extends State<AvailabilityPage> {
   void initState() {
     super.initState();
     _studio = widget.studio ?? dummyStudios[0];
-    _selectedDateText = widget.initialDateText ?? 'Fri, 23 May';
+    _timeSlots = _generateTimeSlots(_studio.openTime, _studio.closeTime);
+    _selectedDateText = widget.initialDateText ?? _formatDate(DateTime.now());
     _selectedTime = widget.initialTime ?? '11:00';
     _selectedDuration = widget.initialDuration ?? 2;
 
@@ -66,6 +66,127 @@ class _AvailabilityPageState extends State<AvailabilityPage> {
       _durations = [...defaultDurations, widget.initialDuration!]..sort();
     } else {
       _durations = List.from(defaultDurations);
+    }
+
+    _loadBookedSlots();
+  }
+
+  String get _studioId =>
+      _studio.studioId.isNotEmpty ? _studio.studioId : 'studio_${_studio.id}';
+
+  // Ubah DateTime jadi teks pendek kayak "Sun, 13 Dec"
+  String _formatDate(DateTime date) {
+    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    return '${days[date.weekday - 1]}, ${date.day} ${months[date.month - 1]}';
+  }
+
+  // Munculin kalender kalau kartu tanggal di-tap, terus refresh slot jamnya
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: now,
+      firstDate: now,
+      lastDate: now.add(const Duration(days: 365)),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _selectedDateText = _formatDate(picked);
+      _isLoadingSlots = true;
+    });
+    _loadBookedSlots();
+  }
+
+  // Bikin daftar jam otomatis dari jam buka sampai sebelum jam tutup studio
+  List<Map<String, dynamic>> _generateTimeSlots(
+    String openTime,
+    String closeTime,
+  ) {
+    final openHour = int.tryParse(openTime.split(':')[0]) ?? 9;
+    final closeHour = int.tryParse(closeTime.split(':')[0]) ?? 15;
+    final slots = <Map<String, dynamic>>[];
+    for (int h = openHour; h < closeHour; h++) {
+      slots.add({
+        'time': '${h.toString().padLeft(2, '0')}:00',
+        'available': true,
+      });
+    }
+    return slots;
+  }
+
+  // Cek apakah durasi yang dipilih nabrak jam tutup atau jadwal orang lain
+  bool _isDurationAvailable(String startTime, int hours) {
+    final endTime = _calculateEndTime(startTime, hours);
+    final endHour = int.tryParse(endTime.split(':')[0]) ?? 0;
+    final closeHour = int.tryParse(_studio.closeTime.split(':')[0]) ?? 15;
+    if (endHour > closeHour) return false;
+
+    return !_bookedRanges.any(
+      (r) => FirestoreService.hasTimeOverlap(
+        startTime,
+        endTime,
+        r['startTime']!,
+        r['endTime']!,
+      ),
+    );
+  }
+
+  // Ambil jam yang udah dibooking dari Firestore buat tanggal yang dipilih
+  Future<void> _loadBookedSlots() async {
+    try {
+      final ranges = await _firestoreService.getBookedRanges(
+        _studioId,
+        _selectedDateText,
+      );
+      if (!mounted) return;
+      setState(() {
+        _bookedRanges = ranges;
+        _hasLoadError = false;
+        for (final slot in _timeSlots) {
+          final time = slot['time'] as String;
+          // Tersedia jika minimal ada 1 durasi yang tidak bentrok & tidak lewat closeTime
+          slot['available'] = _durations.any(
+            (d) => _isDurationAvailable(time, d),
+          );
+        }
+        final currentStillAvailable = _timeSlots.any(
+          (s) => s['time'] == _selectedTime && s['available'] == true,
+        );
+        if (!currentStillAvailable) {
+          final firstAvailable = _timeSlots.firstWhere(
+            (s) => s['available'] == true,
+            orElse: () => _timeSlots.first,
+          );
+          _selectedTime = firstAvailable['time'] as String;
+        }
+        if (!_isDurationAvailable(_selectedTime, _selectedDuration)) {
+          _selectedDuration = _durations.firstWhere(
+            (d) => _isDurationAvailable(_selectedTime, d),
+            orElse: () => _durations.first,
+          );
+        }
+        _isLoadingSlots = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _hasLoadError = true;
+        _isLoadingSlots = false;
+      });
     }
   }
 
@@ -82,12 +203,9 @@ class _AvailabilityPageState extends State<AvailabilityPage> {
     }
   }
 
-  // Pricing Calculation based on Duration
+  // Pricing Calculation based on Studio & Duration
   int _calculateRentalPrice(int hours) {
-    if (hours == 1) return 50000;
-    if (hours == 2) return 90000;
-    if (hours == 3) return 130000;
-    return hours * 45000;
+    return _studio.calculatePrice(hours);
   }
 
   String _formatRupiah(int value) {
@@ -220,39 +338,43 @@ class _AvailabilityPageState extends State<AvailabilityPage> {
           ),
         ),
         const SizedBox(height: 8),
-        _buildWhiteCard(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    _selectedDateText,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: darkInk,
+        InkWell(
+          onTap: _pickDate,
+          borderRadius: BorderRadius.circular(16),
+          child: _buildWhiteCard(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _selectedDateText,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: darkInk,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 3),
-                  const Text(
-                    'Available all day',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: greenBrand,
+                    const SizedBox(height: 3),
+                    const Text(
+                      'Tap to change date',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: greenBrand,
+                      ),
                     ),
-                  ),
-                ],
-              ),
-              const Icon(
-                Icons.calendar_today_outlined,
-                size: 20,
-                color: darkInk,
-              ),
-            ],
+                  ],
+                ),
+                const Icon(
+                  Icons.calendar_today_outlined,
+                  size: 20,
+                  color: darkInk,
+                ),
+              ],
+            ),
           ),
         ),
       ],
@@ -264,37 +386,80 @@ class _AvailabilityPageState extends State<AvailabilityPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
-          'START TIME',
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w800,
-            letterSpacing: 1.2,
-            color: Color(0xFF262928),
-          ),
-        ),
-        const SizedBox(height: 8),
-        Column(
+        Row(
           children: [
-            Row(
-              children: [
-                for (int i = 0; i < 3; i++) ...[
-                  if (i > 0) const SizedBox(width: 10),
-                  Expanded(child: _buildTimeSlotButton(_timeSlots[i])),
-                ],
-              ],
+            const Text(
+              'START TIME',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 1.2,
+                color: Color(0xFF262928),
+              ),
             ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                for (int i = 3; i < 6; i++) ...[
-                  if (i > 3) const SizedBox(width: 10),
-                  Expanded(child: _buildTimeSlotButton(_timeSlots[i])),
-                ],
-              ],
-            ),
+            if (_isLoadingSlots) ...[
+              const SizedBox(width: 8),
+              const SizedBox(
+                width: 12,
+                height: 12,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: primaryOrange,
+                ),
+              ),
+            ],
           ],
         ),
+        const SizedBox(height: 8),
+        if (_timeSlots.length <= 6)
+          Column(
+            children: [
+              for (
+                int rowStart = 0;
+                rowStart < _timeSlots.length;
+                rowStart += 3
+              ) ...[
+                if (rowStart > 0) const SizedBox(height: 10),
+                Row(
+                  children: [
+                    for (int i = rowStart; i < rowStart + 3; i++) ...[
+                      if (i > rowStart) const SizedBox(width: 10),
+                      Expanded(
+                        child: i < _timeSlots.length
+                            ? _buildTimeSlotButton(_timeSlots[i])
+                            : const SizedBox.shrink(),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ],
+          )
+        else
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (int col = 0; col < _timeSlots.length; col += 2) ...[
+                  if (col > 0) const SizedBox(width: 10),
+                  SizedBox(
+                    width: 104,
+                    child: Column(
+                      children: [
+                        _buildTimeSlotButton(_timeSlots[col]),
+                        if (col + 1 < _timeSlots.length) ...[
+                          const SizedBox(height: 10),
+                          _buildTimeSlotButton(_timeSlots[col + 1]),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
       ],
     );
   }
@@ -403,13 +568,18 @@ class _AvailabilityPageState extends State<AvailabilityPage> {
     );
   }
 
-  // Availability Alert Banner
+  // Availability Alert Banner (berubah sesuai kondisi loading / error / slot penuh)
   Widget _buildAvailabilityAlert() {
+    final isError = _hasLoadError;
+    final isUnavailable =
+        !_hasLoadError && !_isLoadingSlots && !_hasValidSelection;
+    final isAlert = isError || isUnavailable;
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
       decoration: BoxDecoration(
-        color: const Color(0xFFEAF5EE),
+        color: isAlert ? const Color(0xFFFDECEC) : const Color(0xFFEAF5EE),
         borderRadius: BorderRadius.circular(14),
       ),
       child: Row(
@@ -417,32 +587,48 @@ class _AvailabilityPageState extends State<AvailabilityPage> {
           Container(
             width: 32,
             height: 32,
-            decoration: const BoxDecoration(
-              color: Color(0xFF1B7D50),
+            decoration: BoxDecoration(
+              color: isAlert ? Colors.red.shade700 : const Color(0xFF1B7D50),
               shape: BoxShape.circle,
             ),
-            child: const Icon(Icons.check, color: Colors.white, size: 19),
+            child: Icon(
+              isAlert ? Icons.close : Icons.check,
+              color: Colors.white,
+              size: 19,
+            ),
           ),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              children: const [
+              children: [
                 Text(
-                  'This slot is available',
+                  isError
+                      ? 'Unable to check schedule'
+                      : (isUnavailable
+                            ? 'No available slot'
+                            : 'This slot is available'),
                   style: TextStyle(
                     fontSize: 13.5,
                     fontWeight: FontWeight.w800,
-                    color: Color(0xFF0F4A2F),
+                    color: isAlert
+                        ? Colors.red.shade900
+                        : const Color(0xFF0F4A2F),
                   ),
                 ),
-                SizedBox(height: 2),
+                const SizedBox(height: 2),
                 Text(
-                  'Operating hours & schedules checked',
+                  isError
+                      ? 'Check your connection and try again'
+                      : (isUnavailable
+                            ? 'Please choose another time or date'
+                            : 'Operating hours & schedules checked'),
                   style: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w700,
-                    color: Color(0xFF175238),
+                    color: isAlert
+                        ? Colors.red.shade800
+                        : const Color(0xFF175238),
                   ),
                 ),
               ],
@@ -537,31 +723,45 @@ class _AvailabilityPageState extends State<AvailabilityPage> {
     );
   }
 
+  bool get _hasValidSelection =>
+      !_isLoadingSlots &&
+      !_hasLoadError &&
+      _timeSlots.any((s) => s['available'] == true) &&
+      _isDurationAvailable(_selectedTime, _selectedDuration);
+
   // Bottom Continue Button
   Widget _buildContinueButton(String endTime, int rentalPrice, int serviceFee) {
     return SizedBox(
       width: double.infinity,
       height: 52,
       child: ElevatedButton(
-        onPressed: () {
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (context) => BookingSummaryPage(
-                studioName: _studio.name,
-                studioLocation: '${_studio.hostName} · ${_studio.location}',
-                studioImage: _studio.imageUrl,
-                dateText: 'Friday, 23 May 2025',
-                timeText: '$_selectedTime–$endTime',
-                durationText:
-                    '$_selectedDuration ${_selectedDuration == 1 ? 'hour' : 'hours'}',
-                guestsText: _studio.people,
-                rentalPrice: rentalPrice,
-                serviceFee: serviceFee,
-              ),
-            ),
-          );
-        },
+        // Pakai await biar pas user tekan Back dari summary, slot langsung ke-refresh
+        onPressed: !_hasValidSelection
+            ? null
+            : () async {
+                await Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) => BookingSummaryPage(
+                      studioId: _studioId,
+                      studioName: _studio.name,
+                      studioLocation:
+                          '${_studio.hostName} · ${_studio.location}',
+                      studioImage: _studio.imageUrl,
+                      dateText: _selectedDateText,
+                      startTime: _selectedTime,
+                      endTime: endTime,
+                      durationHours: _selectedDuration,
+                      guestsText: _studio.people,
+                      rentalPrice: rentalPrice,
+                      serviceFee: serviceFee,
+                    ),
+                  ),
+                );
+                if (mounted) {
+                  _loadBookedSlots();
+                }
+              },
         style: ElevatedButton.styleFrom(
           backgroundColor: primaryOrange,
           foregroundColor: Colors.white,
@@ -632,6 +832,12 @@ class _AvailabilityPageState extends State<AvailabilityPage> {
           ? () {
               setState(() {
                 _selectedTime = time;
+                if (!_isDurationAvailable(_selectedTime, _selectedDuration)) {
+                  _selectedDuration = _durations.firstWhere(
+                    (d) => _isDurationAvailable(_selectedTime, d),
+                    orElse: () => _durations.first,
+                  );
+                }
               });
             }
           : null,
@@ -659,30 +865,56 @@ class _AvailabilityPageState extends State<AvailabilityPage> {
 
   // Duration Button
   Widget _buildDurationButton(int hours) {
-    final isSelected = _selectedDuration == hours;
+    final isAvailable = _isDurationAvailable(_selectedTime, hours);
+    final isSelected = isAvailable && _selectedDuration == hours;
     final text = '$hours ${hours == 1 ? 'hour' : 'hours'}';
 
+    Color bgColor;
+    Color textColor;
+    Border? border;
+    TextDecoration? decoration;
+
+    if (!isAvailable) {
+      bgColor = const Color(0xFFEBE8E2);
+      textColor = const Color(0xFFA5A39D);
+      border = null;
+      decoration = TextDecoration.lineThrough;
+    } else if (isSelected) {
+      bgColor = darkButtonBg;
+      textColor = Colors.white;
+      border = null;
+      decoration = null;
+    } else {
+      bgColor = Colors.white;
+      textColor = darkInk;
+      border = Border.all(color: cardBorder, width: 1);
+      decoration = null;
+    }
+
     return InkWell(
-      onTap: () {
-        setState(() {
-          _selectedDuration = hours;
-        });
-      },
+      onTap: isAvailable
+          ? () {
+              setState(() {
+                _selectedDuration = hours;
+              });
+            }
+          : null,
       borderRadius: BorderRadius.circular(12),
       child: Container(
         height: 44,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: isSelected ? darkButtonBg : Colors.white,
+          color: bgColor,
           borderRadius: BorderRadius.circular(12),
-          border: isSelected ? null : Border.all(color: cardBorder, width: 1),
+          border: border,
         ),
         child: Text(
           text,
           style: TextStyle(
             fontSize: 13,
             fontWeight: FontWeight.w700,
-            color: isSelected ? Colors.white : darkInk,
+            color: textColor,
+            decoration: decoration,
           ),
         ),
       ),
