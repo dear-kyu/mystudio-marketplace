@@ -3,10 +3,13 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/payment.dart';
 import '../models/reservation.dart';
 import '../models/studio.dart';
+import 'local_db_service.dart';
 
-/// Service sederhana untuk operasi CRUD ke Firebase Cloud Firestore.
+/// Service sederhana untuk operasi CRUD ke Firebase Cloud Firestore
+/// dengan cache fallback lokal menggunakan LocalDbService (Sembast).
 class FirestoreService {
   final FirebaseFirestore _db = FirebaseFirestore.instance;
+  final LocalDbService _localDb = LocalDbService.instance;
   static const Duration _timeout = Duration(seconds: 5);
 
   CollectionReference<Map<String, dynamic>> get _studiosRef =>
@@ -33,21 +36,89 @@ class FirestoreService {
     await batch.commit().timeout(_timeout);
   }
 
-  /// READ: Mengambil daftar studio dari Firestore, lalu filter jika ada StudioFilter.
+  /// READ: Mengambil daftar studio dari Firestore (online) lalu menyimpannya
+  /// ke database lokal; jika gagal/offline, fallback ke cache lokal Sembast.
   Future<List<Studio>> getStudios({StudioFilter? filter}) async {
-    await seedStudiosIfEmpty();
+    List<Studio> studios;
+    bool isOfflineFallback = false;
 
-    final snapshot = await _studiosRef.get().timeout(_timeout);
-    final studios = snapshot.docs
-        .map((doc) => Studio.fromMap(doc.data(), docId: doc.id))
-        .where((s) => s.status == StudioStatus.ACTIVE)
-        .toList();
+    try {
+      await seedStudiosIfEmpty();
 
-    studios.sort((a, b) => a.id.compareTo(b.id));
+      final snapshot = await _studiosRef.get().timeout(_timeout);
+      studios = snapshot.docs
+          .map((doc) => Studio.fromMap(doc.data(), docId: doc.id))
+          .where((s) => s.status == StudioStatus.ACTIVE)
+          .toList();
+
+      studios.sort((a, b) => a.id.compareTo(b.id));
+
+      // Simpan salinan daftar studio ke database lokal (IndexedDB/Sembast)
+      try {
+        await _localDb.cacheStudios(studios);
+      } catch (_) {}
+    } catch (_) {
+      final cached = await _localDb.getCachedStudios();
+      if (cached.isEmpty) rethrow;
+      studios = cached.where((s) => s.status == StudioStatus.ACTIVE).toList();
+      isOfflineFallback = true;
+    }
 
     if (filter == null) return studios;
 
-    final filtered = studios.where((studio) {
+    final filtered = _filterStudiosLocally(studios, filter);
+
+    if (!isOfflineFallback &&
+        filter.date != null &&
+        filter.startTime != null &&
+        filter.duration != null) {
+      const months = [
+        'Jan',
+        'Feb',
+        'Mar',
+        'Apr',
+        'May',
+        'Jun',
+        'Jul',
+        'Aug',
+        'Sep',
+        'Oct',
+        'Nov',
+        'Dec',
+      ];
+      final d = filter.date!;
+      final dateStr = '${d.day} ${months[d.month - 1]}';
+      final startMin = _toMinutes(filter.startTime!);
+      final endMin = startMin + (filter.duration! * 60);
+      final endH = (endMin ~/ 60).toString().padLeft(2, '0');
+      final endM = (endMin % 60).toString().padLeft(2, '0');
+      final endTime = '$endH:$endM';
+
+      final availableStudios = <Studio>[];
+      for (final studio in filtered) {
+        try {
+          final ok = await isSlotAvailable(
+            studio.studioId,
+            dateStr,
+            filter.startTime!,
+            endTime,
+          );
+          if (ok) availableStudios.add(studio);
+        } catch (_) {
+          availableStudios.add(studio);
+        }
+      }
+      return availableStudios;
+    }
+
+    return filtered;
+  }
+
+  List<Studio> _filterStudiosLocally(
+    List<Studio> studios,
+    StudioFilter filter,
+  ) {
+    return studios.where((studio) {
       if (filter.city != null &&
           filter.city!.trim().isNotEmpty &&
           filter.city!.trim().toLowerCase() != 'any' &&
@@ -91,46 +162,6 @@ class FirestoreService {
 
       return true;
     }).toList();
-
-    if (filter.date != null &&
-        filter.startTime != null &&
-        filter.duration != null) {
-      const months = [
-        'Jan',
-        'Feb',
-        'Mar',
-        'Apr',
-        'May',
-        'Jun',
-        'Jul',
-        'Aug',
-        'Sep',
-        'Oct',
-        'Nov',
-        'Dec',
-      ];
-      final d = filter.date!;
-      final dateStr = '${d.day} ${months[d.month - 1]}';
-      final startMin = _toMinutes(filter.startTime!);
-      final endMin = startMin + (filter.duration! * 60);
-      final endH = (endMin ~/ 60).toString().padLeft(2, '0');
-      final endM = (endMin % 60).toString().padLeft(2, '0');
-      final endTime = '$endH:$endM';
-
-      final availableStudios = <Studio>[];
-      for (final studio in filtered) {
-        final ok = await isSlotAvailable(
-          studioId: studio.studioId,
-          date: dateStr,
-          startTime: filter.startTime!,
-          endTime: endTime,
-        );
-        if (ok) availableStudios.add(studio);
-      }
-      return availableStudios;
-    }
-
-    return filtered;
   }
 
   /// Mengubah 'HH:mm' menjadi total menit (contoh '11:00' -> 660).

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/studio.dart';
 import '../services/firestore_service.dart';
+import '../services/local_db_service.dart';
 import 'search_result_page.dart';
 
 class FindStudioPage extends StatefulWidget {
@@ -24,6 +25,8 @@ class _FindStudioPageState extends State<FindStudioPage> {
   TimeOfDay selectedTime = const TimeOfDay(hour: 11, minute: 0);
 
   final FirestoreService _firestoreService = FirestoreService();
+  final LocalDbService _localDb = LocalDbService.instance;
+  List<Map<String, dynamic>> _recentSearches = [];
   int? _matchingCount;
   int _countRequestId = 0;
 
@@ -35,6 +38,45 @@ class _FindStudioPageState extends State<FindStudioPage> {
   @override
   void initState() {
     super.initState();
+    _loadRecentSearches();
+    _refreshMatchCount();
+  }
+
+  Future<void> _loadRecentSearches() async {
+    try {
+      final list = await _localDb.getSearchHistory();
+      if (!mounted) return;
+      setState(() {
+        _recentSearches = list;
+      });
+    } catch (_) {}
+  }
+
+  void _applyRecentSearch(Map<String, dynamic> item) {
+    final loc = item['location'] as String? ?? 'Any';
+    final cat = item['category'] as String? ?? 'Any';
+    final cooling = item['cooling'] as String? ?? 'Air conditioning';
+    setState(() {
+      selectedLocation =
+          const ['Any', 'Kemang', 'Cilandak', 'Menteng'].contains(loc)
+              ? loc
+              : 'Any';
+      selectedCategory =
+          const ['Any', 'Natural light', 'Color backdrop', 'Full equipment']
+                  .contains(cat)
+              ? cat
+              : 'Any';
+      people = (item['people'] as num?)?.toInt() ?? 4;
+      durationHours = (item['durationHours'] as num?)?.toInt() ?? 2;
+      selectedCooling = cooling == 'Air conditioning'
+          ? 0
+          : (cooling == 'Fan' ? 1 : 2);
+      final minB = ((item['minBudget'] as num?)?.toDouble() ?? 50000)
+          .clamp(0.0, 500000.0);
+      final maxB = ((item['maxBudget'] as num?)?.toDouble() ?? 200000)
+          .clamp(minB, 500000.0);
+      budget = RangeValues(minB, maxB);
+    });
     _refreshMatchCount();
   }
 
@@ -395,6 +437,66 @@ class _FindStudioPageState extends State<FindStudioPage> {
                 ],
               ),
 
+              if (_recentSearches.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'RECENT SEARCHES (LOCAL)',
+                      style: TextStyle(
+                        fontSize: 11,
+                        letterSpacing: 1,
+                        color: Colors.black54,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    GestureDetector(
+                      onTap: () async {
+                        await _localDb.clearSearchHistory();
+                        _loadRecentSearches();
+                      },
+                      child: Text(
+                        'Clear',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: orange,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  height: 36,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: _recentSearches.length,
+                    separatorBuilder: (context, index) =>
+                        const SizedBox(width: 8),
+                    itemBuilder: (context, index) {
+                      final item = _recentSearches[index];
+                      final loc = (item['location'] as String? ?? 'Any');
+                      final cat = (item['category'] as String? ?? 'Any');
+                      final p = (item['people'] as num?)?.toInt() ?? 4;
+                      final d = (item['durationHours'] as num?)?.toInt() ?? 2;
+                      final locLabel = loc == 'Any' ? 'All' : loc;
+                      final catLabel = cat == 'Any' ? 'All' : cat;
+                      return ActionChip(
+                        backgroundColor: Colors.white,
+                        side: BorderSide(color: border),
+                        label: Text(
+                          '$locLabel · $catLabel · $p ppl · ${d}h',
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                        onPressed: () => _applyRecentSearch(item),
+                      );
+                    },
+                  ),
+                ),
+              ],
+
               const SizedBox(height: 12),
 
               const Text(
@@ -646,7 +748,19 @@ class _FindStudioPageState extends State<FindStudioPage> {
                 width: double.infinity,
                 height: 52,
                 child: ElevatedButton(
-                  onPressed: () {
+                  onPressed: () async {
+                    try {
+                      await _localDb.saveSearchHistory(
+                        location: selectedLocation,
+                        category: selectedCategory,
+                        people: people,
+                        cooling: coolingText(),
+                        durationHours: durationHours,
+                        minBudget: budget.start.round(),
+                        maxBudget: budget.end.round(),
+                      );
+                    } catch (_) {}
+                    if (!context.mounted) return;
                     Navigator.push(
                       context,
                       MaterialPageRoute(
@@ -664,7 +778,7 @@ class _FindStudioPageState extends State<FindStudioPage> {
                           maxBudget: budget.end.round(),
                         ),
                       ),
-                    );
+                    ).then((_) => _loadRecentSearches());
                   },
                   style: ElevatedButton.styleFrom(
                     backgroundColor: orange,
