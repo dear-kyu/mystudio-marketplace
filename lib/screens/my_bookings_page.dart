@@ -34,21 +34,12 @@ class _MyBookingsContentState extends State<MyBookingsContent> {
     });
   }
 
-  // DELETE: menghapus riwayat reservasi yang sudah dibatalkan dari Firestore
-  Future deleteReservation(String reservationId) async {
-    await db.collection('reservations').doc(reservationId).delete();
-  }
-
-  // Mengatur proses konfirmasi pembatalan atau penghapusan reservasi
-  // Tekan lama kartu: Upcoming = batalkan, Cancelled = hapus
-  Future _tekanLama(Map b) async {
-    if (selectedTab == 1) return;
-    final hapus = b['status'] == 'CANCELLED';
-
+  // Mengatur proses konfirmasi pembatalan reservasi pada tab Upcoming
+  Future _konfirmasiCancel(Map b) async {
     final yakin = await showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(hapus ? 'Delete history?' : 'Cancel booking?'),
+        title: const Text('Cancel booking?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -63,11 +54,7 @@ class _MyBookingsContentState extends State<MyBookingsContent> {
     );
     if (yakin != true) return;
 
-    if (hapus) {
-      await deleteReservation(b['reservationId']);
-    } else {
-      await cancelReservation(b['reservationId']);
-    }
+    await cancelReservation(b['reservationId']);
   }
 
   @override
@@ -141,10 +128,7 @@ class _MyBookingsContentState extends State<MyBookingsContent> {
                   children: [
                     for (final (i, b) in data.indexed) ...[
                       if (i > 0) const SizedBox(height: 14),
-                      GestureDetector(
-                        onLongPress: () => _tekanLama(b),
-                        child: _buildBookingCard(b),
-                      ),
+                      _buildBookingCard(b),
                     ],
                   ],
                 ),
@@ -198,6 +182,7 @@ class _MyBookingsContentState extends State<MyBookingsContent> {
   // Menampilkan detail reservasi dalam bentuk kartu
   Widget _buildBookingCard(Map b) {
     final tanggal = '${b['tanggal']}'.split(' '); // ['23', 'May']
+    final isCancelled = b['status'] == 'CANCELLED';
 
     return Container(
       padding: const EdgeInsets.all(12),
@@ -215,14 +200,18 @@ class _MyBookingsContentState extends State<MyBookingsContent> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFE3F4EA),
+                  color: isCancelled
+                      ? const Color(0xFFFDE8E8)
+                      : const Color(0xFFE3F4EA),
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: Text(
                   b['status'],
                   style: gaya(
                     7.5,
-                    const Color(0xFF2E7D52),
+                    isCancelled
+                        ? const Color(0xFFD32F2F)
+                        : const Color(0xFF2E7D52),
                     FontWeight.bold,
                     0.5,
                   ),
@@ -302,44 +291,66 @@ class _MyBookingsContentState extends State<MyBookingsContent> {
           ),
           const SizedBox(height: 12),
 
-          // Membuka halaman Booking Guide berdasarkan ID reservasi
-          Align(
-            alignment: Alignment.centerRight,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(10),
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) =>
-                      BookingConfirmedPage(reservationId: b['reservationId']),
+          // Tombol Cancel di tab Upcoming dan navigasi ke Booking Guide
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              if (selectedTab == 0) ...[
+                OutlinedButton(
+                  onPressed: () => _konfirmasiCancel(b),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFFFF5E36),
+                    side: const BorderSide(color: Color(0xFFFF5E36)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                  ),
+                  child: Text('Cancel', style: gaya(10, null, FontWeight.bold)),
+                ),
+                const SizedBox(width: 8),
+              ],
+
+              // Membuka halaman Booking Guide berdasarkan ID reservasi
+              InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) =>
+                        BookingConfirmedPage(reservationId: b['reservationId']),
+                  ),
+                ),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 11,
+                  ),
+                  decoration: BoxDecoration(
+                    color: gelap,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.chevron_right,
+                        color: Colors.white,
+                        size: 16,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        'Open Booking Guide',
+                        style: gaya(10, Colors.white, FontWeight.bold),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 11,
-                ),
-                decoration: BoxDecoration(
-                  color: gelap,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(
-                      Icons.chevron_right,
-                      color: Colors.white,
-                      size: 16,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      'Open Booking Guide',
-                      style: gaya(10, Colors.white, FontWeight.bold),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+            ],
           ),
         ],
       ),
