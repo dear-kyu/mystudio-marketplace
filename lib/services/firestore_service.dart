@@ -220,8 +220,19 @@ class FirestoreService {
     );
   }
 
-  /// CREATE: Menyimpan data Reservation baru ke Firestore.
+  /// CREATE: Menyimpan data Reservation baru ke Firestore secara atomik
+  /// menggunakan transaksi + slot_locks agar tidak terjadi double booking.
   Future<Reservation> createReservation(Reservation reservation) async {
+    final available = await isSlotAvailable(
+      reservation.studioId,
+      reservation.date,
+      reservation.startTime,
+      reservation.endTime,
+    );
+    if (!available) {
+      throw StateError('Sorry, this time slot is no longer available.');
+    }
+
     final docRef = reservation.reservationId.isNotEmpty
         ? _reservationsRef.doc(reservation.reservationId)
         : _reservationsRef.doc();
@@ -229,7 +240,70 @@ class FirestoreService {
     final data = reservation.toMap();
     data['reservationId'] = docRef.id;
 
-    await docRef.set(data).timeout(_timeout);
+    final rawDate = reservation.date.contains(',')
+        ? reservation.date.split(',').last
+        : reservation.date;
+    final normDate = rawDate
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), '_');
+    final startHour = _toMinutes(reservation.startTime) ~/ 60;
+    final endHour = (_toMinutes(reservation.endTime) + 59) ~/ 60;
+    final lockRefs = [
+      for (int h = startHour; h < endHour; h++)
+        _db
+            .collection('slot_locks')
+            .doc('${reservation.studioId}_${normDate}_$h'),
+    ];
+
+    await _db.runTransaction((tx) async {
+      final existingIds = <String>{};
+      for (final lockRef in lockRefs) {
+        final lockSnap = await tx.get(lockRef);
+        final existingId = lockSnap.data()?['reservationId'] as String? ?? '';
+        if (existingId.isNotEmpty && existingId != docRef.id) {
+          existingIds.add(existingId);
+        }
+      }
+
+      final now = DateTime.now();
+      for (final existingId in existingIds) {
+        final existingSnap = await tx.get(_reservationsRef.doc(existingId));
+        if (!existingSnap.exists) continue;
+        final existing = existingSnap.data()!;
+        final status = existing['status'] as String? ?? 'PENDING';
+        final expiresAt = DateTime.tryParse(
+          existing['expiresAt'] as String? ?? '',
+        );
+        final isActive = status == ReservationStatus.CONFIRMED.name ||
+            (status == ReservationStatus.PENDING.name &&
+                (expiresAt == null || now.isBefore(expiresAt)));
+        if (!isActive) continue;
+
+        final existStart = existing['startTime'] as String? ?? '';
+        final existEnd = existing['endTime'] as String? ?? '';
+        if (existStart.isNotEmpty &&
+            existEnd.isNotEmpty &&
+            hasTimeOverlap(
+              reservation.startTime,
+              reservation.endTime,
+              existStart,
+              existEnd,
+            )) {
+          throw StateError('Sorry, this time slot is no longer available.');
+        }
+      }
+
+      tx.set(docRef, data);
+      for (final lockRef in lockRefs) {
+        tx.set(lockRef, {
+          'reservationId': docRef.id,
+          'studioId': reservation.studioId,
+          'date': reservation.date,
+        });
+      }
+    }).timeout(_timeout);
+
     return Reservation.fromMap(data, docId: docRef.id);
   }
 

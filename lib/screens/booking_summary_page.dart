@@ -94,29 +94,12 @@ class _BookingSummaryPageState extends State<BookingSummaryPage> {
     });
   }
 
-  // Cek slot masih kosong atau nggak, terus simpan booking (status PENDING) ke Firestore
+  // Cek ketersediaan & simpan booking (PENDING) secara atomik di Firestore
   Future<bool> _saveToFirestore() async {
     if (_reservationId != null) return true;
 
     setState(() => _isSaving = true);
     try {
-      final available = await _firestoreService.isSlotAvailable(
-        widget.studioId,
-        _dateText,
-        _startTime,
-        _endTime,
-      );
-      if (!available) {
-        if (!mounted) return false;
-        setState(() => _isSaving = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Sorry, this time slot is no longer available.'),
-          ),
-        );
-        return false;
-      }
-
       final totalPayment = _rentalPrice + widget.serviceFee;
       final now = DateTime.now();
       final currentUid =
@@ -147,6 +130,13 @@ class _BookingSummaryPageState extends State<BookingSummaryPage> {
         _isSaving = false;
       });
       return true;
+    } on StateError catch (e) {
+      if (!mounted) return false;
+      setState(() => _isSaving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+      return false;
     } catch (_) {
       if (!mounted) return false;
       setState(() => _isSaving = false);
