@@ -2,6 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../models/payment.dart';
+import '../models/reservation.dart';
+import '../services/firestore_service.dart';
 import 'payment_success.dart';
 
 // ---------------------------------------------------------------------------
@@ -46,7 +49,11 @@ class _PaymentMethod {
 // Halaman Payment
 // ---------------------------------------------------------------------------
 class PaymentPage extends StatefulWidget {
-  const PaymentPage({super.key});
+  const PaymentPage({super.key, required this.reservation});
+
+  /// Reservation (status PENDING) dari Booking Summary. Total, nama studio,
+  /// jadwal, dan batas waktu hold semuanya diambil dari sini.
+  final Reservation reservation;
 
   @override
   State<PaymentPage> createState() => _PaymentPageState();
@@ -71,23 +78,61 @@ class _PaymentPageState extends State<PaymentPage> {
     ),
   ];
 
-  static const String _total = 'Rp95.000';
+  final FirestoreService _service = FirestoreService();
 
   int _selected = 0;
+  bool _isPaying = false;
+  bool _expiredHandled = false;
 
-  int _secondsLeft = 9 * 60 + 42;
+  // Sisa waktu hold dihitung dari Reservation.expiresAt (bukan angka tetap).
+  late int _secondsLeft;
   Timer? _timer;
+
+  Reservation get _r => widget.reservation;
+
+  String get _total => _rupiah(_r.totalPrice);
+
+  static String _rupiah(int value) {
+    final s = value.toString();
+    final b = StringBuffer();
+    for (int i = 0; i < s.length; i++) {
+      if (i > 0 && (s.length - i) % 3 == 0) b.write('.');
+      b.write(s[i]);
+    }
+    return 'Rp$b';
+  }
+
+  int _calcSecondsLeft() {
+    final diff = _r.expiresAt.difference(DateTime.now()).inSeconds;
+    return diff < 0 ? 0 : diff;
+  }
 
   @override
   void initState() {
     super.initState();
+    _secondsLeft = _calcSecondsLeft();
     _timer = Timer.periodic(const Duration(seconds: 1), (t) {
-      if (_secondsLeft <= 0) {
+      if (!mounted) return;
+      final left = _calcSecondsLeft();
+      setState(() => _secondsLeft = left);
+      if (left <= 0) {
         t.cancel();
-        return;
+        _handleExpired();
       }
-      setState(() => _secondsLeft--);
     });
+    if (_secondsLeft <= 0) _handleExpired();
+  }
+
+  // Hold habis: Reservation.expire() dan simpan statusnya ke Firestore.
+  Future<void> _handleExpired() async {
+    if (_expiredHandled) return;
+    _expiredHandled = true;
+    _r.expire();
+    try {
+      await _service.updateReservation(_r.reservationId, {
+        'status': _r.status.name,
+      });
+    } catch (_) {}
   }
 
   @override
@@ -102,9 +147,101 @@ class _PaymentPageState extends State<PaymentPage> {
     return '$m:$s';
   }
 
-  void _pay() {
-    Navigator.of(context)
-        .push(MaterialPageRoute(builder: (_) => const PaymentSuccessPage()));
+  // Batalkan reservasi (setelah Hold Slot, edit dikunci; mau ubah harus batal dulu)
+  Future<void> _cancelReservation() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Cancel reservation?'),
+        content: const Text(
+          'Your held slot will be released. You can search and book again.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Keep'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Cancel reservation'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      _r.cancel();
+      await _service.updateReservation(_r.reservationId, {
+        'status': _r.status.name,
+        'cancelledAt': _r.cancelledAt?.toIso8601String(),
+      });
+      if (!mounted) return;
+      _timer?.cancel();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Reservation cancelled. Slot released.')),
+      );
+      Navigator.of(context).pop(true); // true = dibatalkan
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Unable to cancel. Please try again.')),
+      );
+    }
+  }
+
+  // Alur sesuai Class Diagram: Reservation.createPayment(method) -> Payment,
+  // Payment.initiate(), Payment.handleCallback(PAID), lalu Reservation.confirm().
+  Future<void> _pay() async {
+    if (_isPaying || _r.isExpired()) return;
+    setState(() => _isPaying = true);
+    try {
+      final now = DateTime.now();
+      final previous = await _service.getPaymentsByReservation(
+        _r.reservationId,
+      );
+
+      // CREATE: Payment baru (attemptNo naik tiap percobaan bayar)
+      var payment = Payment(
+        paymentId: '',
+        reservationId: _r.reservationId,
+        amount: _r.totalPrice,
+        method: _methods[_selected].title,
+        attemptNo: previous.length + 1,
+        createdAt: now,
+        expiresAt: _r.expiresAt,
+      );
+      payment = await _service.createPayment(payment);
+      payment.initiate();
+
+      // Simulasi callback dari payment gateway: pembayaran berhasil
+      payment.handleCallback(PaymentStatus.PAID);
+      _r.confirm();
+
+      // UPDATE: Payment -> PAID, Reservation -> CONFIRMED
+      await _service.updatePayment(payment.paymentId, {
+        'status': payment.status.name,
+        'paidAt': payment.paidAt?.toIso8601String(),
+      });
+      await _service.updateReservation(_r.reservationId, {
+        'status': _r.status.name,
+        'confirmedAt': _r.confirmedAt?.toIso8601String(),
+      });
+
+      if (!mounted) return;
+      _timer?.cancel();
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) =>
+              PaymentSuccessPage(reservation: _r, payment: payment),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isPaying = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Payment failed. Please try again.')),
+      );
+    }
   }
 
   @override
@@ -121,7 +258,11 @@ class _PaymentPageState extends State<PaymentPage> {
               const SizedBox(height: 27),
               _HoldBanner(timeText: _timeText),
               const SizedBox(height: 30),
-              const _TotalSection(total: _total),
+              _TotalSection(
+                total: _total,
+                subtitle:
+                    '${_r.studioName}  ·  ${_r.date}, ${_r.startTime}',
+              ),
               const SizedBox(height: 37),
               const Text(
                 'PAYMENT METHOD',
@@ -145,8 +286,27 @@ class _PaymentPageState extends State<PaymentPage> {
               const _SecureNote(),
               const SizedBox(height: 18),
               _PayButton(
-                label: 'Pay $_total',
-                onTap: _secondsLeft > 0 ? _pay : null,
+                label: _isPaying ? 'Processing...' : 'Pay $_total',
+                onTap: (_secondsLeft > 0 && !_isPaying) ? _pay : null,
+              ),
+              const SizedBox(height: 12),
+              Center(
+                child: _secondsLeft > 0
+                    ? TextButton(
+                        onPressed: _isPaying ? null : _cancelReservation,
+                        child: const Text(
+                          'Cancel reservation',
+                          style: TextStyle(color: AppColors.muted),
+                        ),
+                      )
+                    : const Text(
+                        'Time is up. Your slot has been released, please book again.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: AppColors.warnText,
+                        ),
+                      ),
               ),
             ],
           ),
@@ -363,9 +523,10 @@ class _HoldBanner extends StatelessWidget {
 // Total pembayaran
 // ---------------------------------------------------------------------------
 class _TotalSection extends StatelessWidget {
-  const _TotalSection({required this.total});
+  const _TotalSection({required this.total, required this.subtitle});
 
   final String total;
+  final String subtitle;
 
   @override
   Widget build(BuildContext context) {
@@ -389,9 +550,9 @@ class _TotalSection extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 12),
-          const Text(
-            'Atelier Kecil  ·  23 May, 11:00',
-            style: TextStyle(fontSize: 10, color: AppColors.muted),
+          Text(
+            subtitle,
+            style: const TextStyle(fontSize: 10, color: AppColors.muted),
           ),
         ],
       ),
