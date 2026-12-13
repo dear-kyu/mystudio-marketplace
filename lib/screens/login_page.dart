@@ -1,7 +1,8 @@
-
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../models/users.dart';
 import 'home_page.dart';
 import 'register_page.dart';
 
@@ -18,6 +19,7 @@ class _LoginPageState extends State<LoginPage> {
   static const Color primaryColor = Color(0xFFFF6B4A);
 
   bool isPassworHidden = true;
+  bool isSubmitting = false;
 
   final TextEditingController emailController = TextEditingController();
   final TextEditingController passwordController = TextEditingController();
@@ -66,43 +68,125 @@ class _LoginPageState extends State<LoginPage> {
     }
   }
 
+  Map<String, dynamic> extractUserMap(DocumentSnapshot doc) {
+    if (doc.exists == false) {
+      return {};
+    }
+
+    dynamic rawData = doc.data();
+    if (rawData == null) {
+      return {};
+    }
+
+    if (rawData is Map<String, dynamic>) {
+      return rawData;
+    }
+
+    if (rawData is Map) {
+      Map<String, dynamic> convertedMap = {};
+      rawData.forEach((dynamic key, dynamic value) {
+        convertedMap[key.toString()] = value;
+      });
+      return convertedMap;
+    }
+
+    return {};
+  }
+
+  void showSnackBarMessage(String message, {bool isFloating = false}) {
+    if (mounted == false) {
+      return;
+    }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        behavior: isFloating == true
+            ? SnackBarBehavior.floating
+            : SnackBarBehavior.fixed,
+      ),
+    );
+  }
+
   Future<void> login() async {
+    if (isSubmitting == true) {
+      return;
+    }
+
     String email = emailController.text.trim();
     String password = passwordController.text;
 
     if (email == '') {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter your email address')),
-      );
+      showSnackBarMessage('Please enter your email address');
     } else if (isValidEmail(email) == false) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter a valid email address')),
-      );
+      showSnackBarMessage('Please enter a valid email address');
     } else if (password == '') {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter your password')),
-      );
+      showSnackBarMessage('Please enter your password');
     } else if (isValidPassword(password) == false) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Password must be at least 8 characters and contain letters and numbers',
-          ),
-        ),
+      showSnackBarMessage(
+        'Password must be at least 8 characters and contain letters and numbers',
       );
     } else {
+      setState(() {
+        isSubmitting = true;
+      });
+
       try {
-        await FirebaseAuth.instance.signInWithEmailAndPassword(
+        UserCredential credential =
+            await FirebaseAuth.instance.signInWithEmailAndPassword(
           email: email,
           password: password,
         );
 
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Login berhasil! Selamat datang di MyStudio'),
-            behavior: SnackBarBehavior.floating,
-          ),
+        dynamic signedInUser = credential.user;
+        if (signedInUser == null) {
+          if (mounted == true) {
+            setState(() {
+              isSubmitting = false;
+            });
+          }
+          showSnackBarMessage('Akun tidak ditemukan.');
+          return;
+        }
+
+        String userId = signedInUser.uid.toString();
+
+        DocumentSnapshot userDoc =
+            await FirebaseFirestore.instance
+                .collection('users')
+                .doc(userId)
+                .get();
+
+        Map<String, dynamic> userData = extractUserMap(userDoc);
+        if (userData.isNotEmpty == true) {
+          AppUser loggedInUser = AppUser.fromMap(userData, userId);
+
+          if (loggedInUser.accountStatus == AccountStatus.SUSPENDED) {
+            await FirebaseAuth.instance.signOut();
+            if (mounted == true) {
+              setState(() {
+                isSubmitting = false;
+              });
+            }
+            showSnackBarMessage('Akun kamu sedang dinonaktifkan.');
+            return;
+          }
+        }
+
+        if (mounted == true) {
+          setState(() {
+            isSubmitting = false;
+          });
+        }
+
+        showSnackBarMessage(
+          'Login berhasil! Selamat datang di MyStudio',
+          isFloating: true,
         );
+
+        if (mounted == false) {
+          return;
+        }
 
         Navigator.pushReplacement(
           context,
@@ -121,9 +205,21 @@ class _LoginPageState extends State<LoginPage> {
           message = 'Format email tidak valid.';
         }
 
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(message)),
-        );
+        if (mounted == true) {
+          setState(() {
+            isSubmitting = false;
+          });
+        }
+
+        showSnackBarMessage(message);
+      } catch (error) {
+        if (mounted == true) {
+          setState(() {
+            isSubmitting = false;
+          });
+        }
+
+        showSnackBarMessage('Terjadi kesalahan saat memuat profil akun.');
       }
     }
   }
@@ -144,26 +240,28 @@ class _LoginPageState extends State<LoginPage> {
                     Container(
                       width: 36,
                       height: 36,
-                      decoration: BoxDecoration(
+                      decoration: const BoxDecoration(
                         color: Colors.white,
                         shape: BoxShape.circle,
                       ),
                       child: IconButton(
                         padding: EdgeInsets.zero,
-                        onPressed: () {},
+                        onPressed: () {
+                          Navigator.pop(context);
+                        },
                         icon: const Icon(Icons.arrow_back, size: 18),
                       ),
                     ),
                     const SizedBox(width: 8),
-                    Column(
+                    const Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
+                        Text(
                           'SAVE YOUR BOOKING',
                           style: TextStyle(fontSize: 8, letterSpacing: 1.4),
                         ),
-                        const SizedBox(height: 4),
-                        const Text(
+                        SizedBox(height: 4),
+                        Text(
                           'Log in',
                           style: TextStyle(
                             fontSize: 26,
@@ -175,7 +273,6 @@ class _LoginPageState extends State<LoginPage> {
                   ],
                 ),
                 const SizedBox(height: 24),
-
                 Center(
                   child: Column(
                     children: [
@@ -214,7 +311,6 @@ class _LoginPageState extends State<LoginPage> {
                   ),
                 ),
                 const SizedBox(height: 32),
-
                 const Text(
                   'EMAIL ADDRESS',
                   style: TextStyle(
@@ -223,9 +319,7 @@ class _LoginPageState extends State<LoginPage> {
                     fontWeight: FontWeight.w500,
                   ),
                 ),
-
                 const SizedBox(height: 8),
-
                 TextField(
                   controller: emailController,
                   keyboardType: TextInputType.emailAddress,
@@ -238,9 +332,7 @@ class _LoginPageState extends State<LoginPage> {
                     ),
                   ),
                 ),
-
                 const SizedBox(height: 20),
-
                 const Text(
                   'PASSWORD',
                   style: TextStyle(
@@ -249,9 +341,7 @@ class _LoginPageState extends State<LoginPage> {
                     fontWeight: FontWeight.w500,
                   ),
                 ),
-
                 const SizedBox(height: 8),
-
                 TextField(
                   controller: passwordController,
                   obscureText: isPassworHidden,
@@ -265,7 +355,11 @@ class _LoginPageState extends State<LoginPage> {
                     suffixIcon: TextButton(
                       onPressed: () {
                         setState(() {
-                          isPassworHidden = !isPassworHidden;
+                          if (isPassworHidden == true) {
+                            isPassworHidden = false;
+                          } else {
+                            isPassworHidden = true;
+                          }
                         });
                       },
                       child: Text(
@@ -279,7 +373,6 @@ class _LoginPageState extends State<LoginPage> {
                     ),
                   ),
                 ),
-
                 Align(
                   alignment: Alignment.centerRight,
                   child: TextButton(
@@ -290,14 +383,12 @@ class _LoginPageState extends State<LoginPage> {
                     ),
                   ),
                 ),
-
                 const SizedBox(height: 8),
-
                 SizedBox(
                   width: double.infinity,
                   height: 52,
                   child: ElevatedButton(
-                    onPressed: login,
+                    onPressed: isSubmitting == true ? null : login,
                     style: ElevatedButton.styleFrom(
                       backgroundColor: primaryColor,
                       foregroundColor: Colors.white,
@@ -305,28 +396,24 @@ class _LoginPageState extends State<LoginPage> {
                         borderRadius: BorderRadius.circular(14),
                       ),
                     ),
-                    child: const Row(
+                    child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Text('Log in'),
-                        SizedBox(width: 8),
-                        Icon(Icons.arrow_forward_ios, size: 12),
+                        Text(isSubmitting == true ? 'Logging in...' : 'Log in'),
+                        const SizedBox(width: 8),
+                        const Icon(Icons.arrow_forward_ios, size: 12),
                       ],
                     ),
                   ),
                 ),
-
                 const SizedBox(height: 20),
-
                 const Center(
                   child: Text(
                     'or',
                     style: TextStyle(fontSize: 10, color: Colors.grey),
                   ),
                 ),
-
                 const SizedBox(height: 20),
-
                 SizedBox(
                   width: double.infinity,
                   height: 48,
@@ -349,9 +436,7 @@ class _LoginPageState extends State<LoginPage> {
                     child: const Text('Create a new account'),
                   ),
                 ),
-
                 const SizedBox(height: 16),
-
                 const Center(
                   child: Text(
                     'By continuing, you agree to MyStudio\'s booking terms.',

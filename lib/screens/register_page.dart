@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../models/users.dart';
 import 'login_page.dart';
 
 class RegisterPage extends StatefulWidget {
@@ -18,6 +19,7 @@ class _RegisterPageState extends State<RegisterPage> {
 
   bool isPasswordHidden = true;
   bool isConfirmPasswordHidden = true;
+  bool isSubmitting = false;
 
   final TextEditingController nameController = TextEditingController();
   final TextEditingController emailController = TextEditingController();
@@ -79,73 +81,95 @@ class _RegisterPageState extends State<RegisterPage> {
     }
   }
 
+  void showSnackBarMessage(String message) {
+    if (mounted == false) {
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
   Future<void> register() async {
-    if (nameController.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter your full name')),
+    if (isSubmitting == true) {
+      return;
+    }
+
+    String trimmedName = nameController.text.trim();
+    String trimmedEmail = emailController.text.trim();
+    String passwordValue = passwordController.text;
+    String confirmPasswordValue = confirmPasswordController.text;
+
+    if (trimmedName.isEmpty) {
+      showSnackBarMessage('Please enter your full name');
+    } else if (trimmedEmail.isEmpty) {
+      showSnackBarMessage('Please enter your email address');
+    } else if (isValidEmail(trimmedEmail) == false) {
+      showSnackBarMessage('Please enter a valid email address');
+    } else if (passwordValue.isEmpty) {
+      showSnackBarMessage('Please enter your password');
+    } else if (isValidPassword(passwordValue) == false) {
+      showSnackBarMessage(
+        'Password must be at least 8 characters and contain letters and numbers',
       );
-    } else if (emailController.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter your email address')),
-      );
-    } else if (isValidEmail(emailController.text.trim()) == false) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter a valid email address')),
-      );
-    } else if (passwordController.text.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter your password')),
-      );
-    } else if (isValidPassword(passwordController.text) == false) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Password must be at least 8 characters and contain letters and numbers',
-          ),
-        ),
-      );
-    } else if (confirmPasswordController.text.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please confirm your password')),
-      );
-    } else if (passwordController.text != confirmPasswordController.text) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Passwords do not match')));
+    } else if (confirmPasswordValue.isEmpty) {
+      showSnackBarMessage('Please confirm your password');
+    } else if (passwordValue != confirmPasswordValue) {
+      showSnackBarMessage('Passwords do not match');
     } else {
+      setState(() {
+        isSubmitting = true;
+      });
+
       try {
-        // Membuat akun menggunakan Firebase Authentication
-        UserCredential userCredential = await FirebaseAuth.instance
-            .createUserWithEmailAndPassword(
-              email: emailController.text.trim(),
-              password: passwordController.text,
-            );
+        UserCredential userCredential =
+            await FirebaseAuth.instance.createUserWithEmailAndPassword(
+          email: trimmedEmail,
+          password: passwordValue,
+        );
 
-        // Mengambil ID pengguna dari Firebase Authentication
-        String userId = userCredential.user!.uid;
-
-        // Menyimpan data pengguna ke Cloud Firestore
-        await FirebaseFirestore.instance.collection('users').doc(userId).set({
-          'userId': userId,
-          'userName': nameController.text.trim(),
-          'email': emailController.text.trim(),
-          'role': 'Customer',
-          'createdAt': FieldValue.serverTimestamp(),
-        });
-
-        // Keluar dari akun agar pengguna dapat login kembali
-        await FirebaseAuth.instance.signOut();
-
-        if (!mounted) {
+        User? createdAuthUser = userCredential.user;
+        if (createdAuthUser == null) {
+          if (mounted == true) {
+            setState(() {
+              isSubmitting = false;
+            });
+          }
+          showSnackBarMessage('Failed to get user account ID.');
           return;
         }
 
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Account created successfully! Please log in.'),
-            behavior: SnackBarBehavior.floating,
-          ),
+        String userId = createdAuthUser.uid;
+
+        Customer newCustomer = Customer(
+          userId: userId,
+          userName: trimmedName,
+          email: trimmedEmail,
+          accountStatus: AccountStatus.ACTIVE,
         );
+
+        Map<String, dynamic> customerData = newCustomer.toMap();
+        customerData['createdAt'] = FieldValue.serverTimestamp();
+
+        await FirebaseFirestore.instance
+            .collection('users')
+            .doc(userId)
+            .set(customerData);
+
+        await FirebaseAuth.instance.signOut();
+
+        if (mounted == false) {
+          return;
+        }
+
+        setState(() {
+          isSubmitting = false;
+        });
+
+        showSnackBarMessage('Account created successfully! Please log in.');
 
         Navigator.pushReplacement(
           context,
@@ -164,22 +188,19 @@ class _RegisterPageState extends State<RegisterPage> {
           message = 'Please check your internet connection.';
         }
 
-        if (!mounted) {
-          return;
+        if (mounted == true) {
+          setState(() {
+            isSubmitting = false;
+          });
         }
-
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(message)));
+        showSnackBarMessage(message);
       } catch (error) {
-        if (!mounted) {
-          return;
+        if (mounted == true) {
+          setState(() {
+            isSubmitting = false;
+          });
         }
-
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Failed to save account data. Please try again.'),
-          ),
-        );
+        showSnackBarMessage('Failed to save account data. Please try again.');
       }
     }
   }
@@ -212,20 +233,16 @@ class _RegisterPageState extends State<RegisterPage> {
                         icon: const Icon(Icons.arrow_back, size: 20),
                       ),
                     ),
-
                     const SizedBox(width: 8),
-
-                    Column(
+                    const Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
+                        Text(
                           'SAVE YOUR BOOKING',
                           style: TextStyle(fontSize: 8, letterSpacing: 1.4),
                         ),
-
-                        const SizedBox(height: 4),
-
-                        const Text(
+                        SizedBox(height: 4),
+                        Text(
                           'Create your account',
                           style: TextStyle(
                             fontSize: 21,
@@ -236,9 +253,7 @@ class _RegisterPageState extends State<RegisterPage> {
                     ),
                   ],
                 ),
-
                 const SizedBox(height: 24),
-
                 Center(
                   child: Column(
                     children: [
@@ -259,9 +274,7 @@ class _RegisterPageState extends State<RegisterPage> {
                           ),
                         ),
                       ),
-
                       const SizedBox(height: 16),
-
                       const Text(
                         'Your Booking Starts Here.',
                         textAlign: TextAlign.center,
@@ -270,9 +283,7 @@ class _RegisterPageState extends State<RegisterPage> {
                           fontWeight: FontWeight.w500,
                         ),
                       ),
-
                       const SizedBox(height: 8),
-
                       const Text(
                         'Create an account to save your booking details and easily manage your studio reservations.',
                         textAlign: TextAlign.center,
@@ -281,9 +292,7 @@ class _RegisterPageState extends State<RegisterPage> {
                     ],
                   ),
                 ),
-
                 const SizedBox(height: 32),
-
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -295,9 +304,7 @@ class _RegisterPageState extends State<RegisterPage> {
                         fontWeight: FontWeight.w500,
                       ),
                     ),
-
                     const SizedBox(height: 8),
-
                     TextField(
                       controller: nameController,
                       decoration: InputDecoration(
@@ -311,9 +318,7 @@ class _RegisterPageState extends State<RegisterPage> {
                     ),
                   ],
                 ),
-
                 const SizedBox(height: 16),
-
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -325,9 +330,7 @@ class _RegisterPageState extends State<RegisterPage> {
                         fontWeight: FontWeight.w500,
                       ),
                     ),
-
                     const SizedBox(height: 8),
-
                     TextField(
                       controller: emailController,
                       keyboardType: TextInputType.emailAddress,
@@ -342,9 +345,7 @@ class _RegisterPageState extends State<RegisterPage> {
                     ),
                   ],
                 ),
-
                 const SizedBox(height: 16),
-
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -356,9 +357,7 @@ class _RegisterPageState extends State<RegisterPage> {
                         fontWeight: FontWeight.w500,
                       ),
                     ),
-
                     const SizedBox(height: 8),
-
                     TextField(
                       controller: passwordController,
                       obscureText: isPasswordHidden,
@@ -388,9 +387,7 @@ class _RegisterPageState extends State<RegisterPage> {
                     ),
                   ],
                 ),
-
                 const SizedBox(height: 16),
-
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -402,9 +399,7 @@ class _RegisterPageState extends State<RegisterPage> {
                         fontWeight: FontWeight.w500,
                       ),
                     ),
-
                     const SizedBox(height: 8),
-
                     TextField(
                       controller: confirmPasswordController,
                       obscureText: isConfirmPasswordHidden,
@@ -434,16 +429,16 @@ class _RegisterPageState extends State<RegisterPage> {
                     ),
                   ],
                 ),
-
                 const SizedBox(height: 24),
-
                 SizedBox(
                   width: double.infinity,
                   height: 48,
                   child: ElevatedButton(
-                    onPressed: () {
-                      register();
-                    },
+                    onPressed: isSubmitting == true
+                        ? null
+                        : () {
+                            register();
+                          },
                     style: ElevatedButton.styleFrom(
                       backgroundColor: primaryColor,
                       foregroundColor: Colors.white,
@@ -451,16 +446,17 @@ class _RegisterPageState extends State<RegisterPage> {
                         borderRadius: BorderRadius.circular(12),
                       ),
                     ),
-                    child: const Text(
-                      'Create Account',
-                      style: TextStyle(
+                    child: Text(
+                      isSubmitting == true
+                          ? 'Creating Account...'
+                          : 'Create Account',
+                      style: const TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
                 ),
-
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
@@ -468,7 +464,6 @@ class _RegisterPageState extends State<RegisterPage> {
                       'Already have an account?',
                       style: TextStyle(fontSize: 12, color: Colors.grey),
                     ),
-
                     TextButton(
                       onPressed: () {
                         Navigator.pushReplacement(
