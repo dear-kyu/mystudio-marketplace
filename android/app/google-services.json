@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "431978680651",
+    "project_id": "mystudio-a31c2",
+    "storage_bucket": "mystudio-a31c2.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:431978680651:android:65785109c56ef7492398ce",
+        "android_client_info": {
+          "package_name": "com.example.latihan_week2"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCynSds9tIYIBdwiEeFk3Xr4ULpxzE9Ul4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
