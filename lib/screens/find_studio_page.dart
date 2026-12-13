@@ -1,6 +1,8 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../models/studio.dart';
+import '../services/firestore_service.dart';
 import 'search_result_page.dart';
 
 class FindStudioPage extends StatefulWidget {
@@ -14,15 +16,49 @@ class _FindStudioPageState extends State<FindStudioPage> {
   int people = 4;
   int selectedCooling = 0;
   int durationHours = 2;
+  String selectedLocation = 'Any';
+  String selectedCategory = 'Any';
 
   RangeValues budget = const RangeValues(50000, 200000);
-  DateTime selectedDate = DateTime(2026, 5, 23);
+  DateTime selectedDate = DateTime.now();
   TimeOfDay selectedTime = const TimeOfDay(hour: 11, minute: 0);
+
+  final FirestoreService _firestoreService = FirestoreService();
+  int? _matchingCount;
+  int _countRequestId = 0;
 
   final TextEditingController numberController = TextEditingController();
 
   final Color orange = const Color(0xFFFF6B4A);
   final Color border = const Color(0xFFE0DCD5);
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshMatchCount();
+  }
+
+  Future<void> _refreshMatchCount() async {
+    final requestId = ++_countRequestId;
+    try {
+      final filter = StudioFilter(
+        city: selectedLocation == 'Any' ? '' : selectedLocation,
+        cooling: coolingText(),
+        category: selectedCategory == 'Any' ? null : selectedCategory,
+        minCapacity: people,
+        date: selectedDate,
+        startTime: formatTime(selectedTime),
+        duration: durationHours,
+        minBudget: budget.start.round(),
+        maxBudget: budget.end.round(),
+      );
+      final studios = await _firestoreService.getStudios(filter: filter);
+      if (!mounted || requestId != _countRequestId) return;
+      setState(() {
+        _matchingCount = studios.length;
+      });
+    } catch (_) {}
+  }
 
   @override
   void dispose() {
@@ -70,10 +106,12 @@ class _FindStudioPageState extends State<FindStudioPage> {
   }
 
   Future<void> pickDate() async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
     DateTime? hasil = await showDatePicker(
       context: context,
-      initialDate: selectedDate,
-      firstDate: DateTime(2025),
+      initialDate: selectedDate.isBefore(today) ? today : selectedDate,
+      firstDate: today,
       lastDate: DateTime(2030),
     );
 
@@ -81,6 +119,7 @@ class _FindStudioPageState extends State<FindStudioPage> {
       setState(() {
         selectedDate = hasil;
       });
+      _refreshMatchCount();
     }
   }
 
@@ -94,6 +133,7 @@ class _FindStudioPageState extends State<FindStudioPage> {
       setState(() {
         selectedTime = hasil;
       });
+      _refreshMatchCount();
     }
   }
 
@@ -138,6 +178,7 @@ class _FindStudioPageState extends State<FindStudioPage> {
                       durationHours = angka;
                     }
                   });
+                  _refreshMatchCount();
                 }
 
                 Navigator.pop(dialogContext);
@@ -215,6 +256,7 @@ class _FindStudioPageState extends State<FindStudioPage> {
                 durationHours--;
               }
             });
+            _refreshMatchCount();
           }),
           GestureDetector(
             onTap: () => editNumber(isPeople),
@@ -237,6 +279,7 @@ class _FindStudioPageState extends State<FindStudioPage> {
                 durationHours++;
               }
             });
+            _refreshMatchCount();
           }),
         ],
       ),
@@ -252,6 +295,7 @@ class _FindStudioPageState extends State<FindStudioPage> {
           setState(() {
             selectedCooling = value;
           });
+          _refreshMatchCount();
         },
         child: Container(
           margin: const EdgeInsets.only(right: 8),
@@ -372,16 +416,94 @@ class _FindStudioPageState extends State<FindStudioPage> {
                       child: Icon(Icons.location_on_outlined, color: orange),
                     ),
                     const SizedBox(width: 12),
-                    const Expanded(
+                    Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('Area or city', style: TextStyle(fontSize: 10, color: Colors.black54)),
-                          Text('Kemang, Jakarta', style: TextStyle(fontWeight: FontWeight.bold)),
+                          const Text('Area or city', style: TextStyle(fontSize: 10, color: Colors.black54)),
+                          DropdownButtonHideUnderline(
+                            child: DropdownButton<String>(
+                              value: selectedLocation,
+                              isDense: true,
+                              isExpanded: true,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: Colors.black,
+                                fontSize: 14,
+                              ),
+                              items: const [
+                                'Any',
+                                'Kemang',
+                                'Cilandak',
+                                'Menteng',
+                              ].map((loc) => DropdownMenuItem(
+                                    value: loc,
+                                    child: Text(loc == 'Any' ? 'All locations' : loc),
+                                  )).toList(),
+                              onChanged: (val) {
+                                if (val != null) {
+                                  setState(() => selectedLocation = val);
+                                  _refreshMatchCount();
+                                }
+                              },
+                            ),
+                          ),
                         ],
                       ),
                     ),
-                    const Icon(Icons.chevron_right),
+                  ],
+                ),
+              ),
+
+              label('CATEGORY'),
+              card(
+                Row(
+                  children: [
+                    Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: orange.withAlpha(38),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Icon(Icons.category_outlined, color: orange),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Studio type', style: TextStyle(fontSize: 10, color: Colors.black54)),
+                          DropdownButtonHideUnderline(
+                            child: DropdownButton<String>(
+                              value: selectedCategory,
+                              isDense: true,
+                              isExpanded: true,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: Colors.black,
+                                fontSize: 14,
+                              ),
+                              items: const [
+                                'Any',
+                                'Natural light',
+                                'Color backdrop',
+                                'Full equipment',
+                              ].map((cat) => DropdownMenuItem(
+                                    value: cat,
+                                    child: Text(cat == 'Any' ? 'All categories' : cat),
+                                  )).toList(),
+                              onChanged: (val) {
+                                if (val != null) {
+                                  setState(() => selectedCategory = val);
+                                  _refreshMatchCount();
+                                }
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -484,6 +606,7 @@ class _FindStudioPageState extends State<FindStudioPage> {
                       budget = newValues;
                     });
                   },
+                  onChangeEnd: (_) => _refreshMatchCount(),
                 ),
               ),
 
@@ -494,18 +617,20 @@ class _FindStudioPageState extends State<FindStudioPage> {
                   color: const Color(0xFFE6F4EA),
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: const Row(
+                child: Row(
                   children: [
-                    Icon(Icons.check, color: Colors.green, size: 20),
-                    SizedBox(width: 12),
+                    const Icon(Icons.check, color: Colors.green, size: 20),
+                    const SizedBox(width: 12),
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '12 studios match',
-                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                          _matchingCount == null
+                              ? 'Checking matching studios...'
+                              : '$_matchingCount ${_matchingCount == 1 ? 'studio' : 'studios'} match',
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
                         ),
-                        Text(
+                        const Text(
                           'Available for your selected date and time',
                           style: TextStyle(fontSize: 10, color: Colors.black54),
                         ),
@@ -526,11 +651,17 @@ class _FindStudioPageState extends State<FindStudioPage> {
                       context,
                       MaterialPageRoute(
                         builder: (context) => SearchResultPage(
-                          location: 'Kemang',
+                          location: selectedLocation == 'Any' ? '' : selectedLocation,
                           date: formatDate(selectedDate),
                           time: '${formatTime(selectedTime)} - $durationHours hr',
                           people: '$people people',
                           cooling: coolingText(),
+                          category: selectedCategory == 'Any' ? null : selectedCategory,
+                          selectedDate: selectedDate,
+                          startTime: formatTime(selectedTime),
+                          durationHours: durationHours,
+                          minBudget: budget.start.round(),
+                          maxBudget: budget.end.round(),
                         ),
                       ),
                     );
@@ -542,15 +673,17 @@ class _FindStudioPageState extends State<FindStudioPage> {
                       borderRadius: BorderRadius.circular(26),
                     ),
                   ),
-                  child: const Row(
+                  child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       Text(
-                        'Show 12 studios',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                        _matchingCount == null
+                            ? 'Show studios'
+                            : 'Show $_matchingCount ${_matchingCount == 1 ? 'studio' : 'studios'}',
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                       ),
-                      SizedBox(width: 8),
-                      Icon(Icons.chevron_right),
+                      const SizedBox(width: 8),
+                      const Icon(Icons.chevron_right),
                     ],
                   ),
                 ),

@@ -1,6 +1,8 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../models/studio.dart';
+import '../services/firestore_service.dart';
 import 'booking_confirmed_page.dart';
 import 'detail_page.dart';
 import 'find_studio_page.dart';
@@ -16,20 +18,45 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   // Menyimpan menu yang dipilih, daftar favorit, dan kontrol scroll
   late int selectedMenu;
-  final Set favoriteStudios = {};
+  final FirestoreService _firestoreService = FirestoreService();
+  final Set<String> favoriteStudios = {};
   final ScrollController scrollController = ScrollController();
   bool showScrollTop = false;
+
+  String get _currentUserId =>
+      FirebaseAuth.instance.currentUser?.uid ?? 'guest_customer';
+
+  Future<void> _loadFavorites() async {
+    try {
+      final ids = await _firestoreService.getFavoriteStudioIds(_currentUserId);
+      if (!mounted) return;
+      setState(() {
+        favoriteStudios
+          ..clear()
+          ..addAll(ids);
+      });
+    } catch (_) {}
+  }
 
   // READ - Menyimpan hasil pembacaan data studio dari Firestore
   late final Future _studios = searchStudios();
 
+  Future<void> _expireOverdueBookings() async {
+    try {
+      await _firestoreService.expireOverduePendingBookings();
+    } catch (_) {}
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     selectedMenu = widget.initialMenu;
+    _expireOverdueBookings();
+    _loadFavorites();
 
     // Menampilkan tombol kembali ke atas saat halaman di-scroll
     scrollController.addListener(() {
@@ -42,46 +69,24 @@ class _HomePageState extends State<HomePage> {
     });
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _expireOverdueBookings();
+    }
+  }
+
   // Menghapus kontrol scroll saat halaman ditutup
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     scrollController.dispose();
     super.dispose();
   }
 
-  // READ - Mengambil data studio dari koleksi studios di Firestore
-  Future searchStudios() async {
-    final hasil = await db.collection('studios').get();
-    final List daftarStudio = [];
-
-    for (final doc in hasil.docs) {
-      final s = doc.data();
-
-      // Melewati studio yang statusnya INACTIVE
-      if (s['status'] == 'INACTIVE') continue;
-
-      // Mengubah data Firestore menjadi objek Studio
-      final studio = Studio(
-        id: s['id'],
-        name: s['studioName'],
-        location: s['location'],
-        people: s['people'],
-        price: s['price'],
-        duration: s['duration'],
-        category: s['category'],
-        cooling: s['cooling'],
-        availableTime: s['availableTime'],
-        matchPercentage: s['matchPercentage'],
-        hostName: s['hostName'],
-        hostInitials: s['hostInitials'],
-        description: s['description'],
-        facilities: (s['facilities'] as List).map((e) => '$e').toList(),
-        imageUrl: s['imageUrl'],
-      );
-      daftarStudio.add(studio);
-    }
-
-    return daftarStudio;
+  // READ - Mengambil data studio dari koleksi studios melalui FirestoreService
+  Future<List<Studio>> searchStudios() {
+    return _firestoreService.getStudios();
   }
 
   // Menampilkan halaman utama atau halaman My Bookings sesuai menu yang dipilih
@@ -175,7 +180,7 @@ class _HomePageState extends State<HomePage> {
         onTap: () => Navigator.push(
           context,
           MaterialPageRoute(builder: (context) => const FindStudioPage()),
-        ),
+        ).then((_) => _loadFavorites()),
         child: Container(
           decoration: BoxDecoration(
             color: const Color(0xFF1F302F),
@@ -300,7 +305,7 @@ class _HomePageState extends State<HomePage> {
             onPressed: () => Navigator.push(
               context,
               MaterialPageRoute(builder: (context) => const SearchResultPage()),
-            ),
+            ).then((_) => _loadFavorites()),
             child: Text(
               'See all',
               style: gaya(12, const Color(0xFF777777), FontWeight.w500),
@@ -353,7 +358,10 @@ class _HomePageState extends State<HomePage> {
 
   // Menampilkan informasi satu studio dalam bentuk kartu
   Widget _buildStudioCard(Studio studio) {
-    final isFavorite = favoriteStudios.contains(studio.id);
+    final studioKey = studio.studioId.isNotEmpty
+        ? studio.studioId
+        : 'studio_${studio.id}';
+    final isFavorite = favoriteStudios.contains(studioKey);
 
     return GestureDetector(
       // Membuka halaman detail studio yang dipilih
@@ -424,15 +432,37 @@ class _HomePageState extends State<HomePage> {
                     child: IconButton(
                       padding: EdgeInsets.zero,
                       constraints: const BoxConstraints(),
-                      // Mengubah status favorit pada penyimpanan sementara
-                      onPressed: () {
+                      // Simpan atau hapus status favorit langsung ke Firestore
+                      onPressed: () async {
+                        final nextFavorite = !isFavorite;
                         setState(() {
-                          if (isFavorite) {
-                            favoriteStudios.remove(studio.id);
+                          if (nextFavorite) {
+                            favoriteStudios.add(studioKey);
                           } else {
-                            favoriteStudios.add(studio.id);
+                            favoriteStudios.remove(studioKey);
                           }
                         });
+                        try {
+                          await _firestoreService.toggleFavorite(
+                            _currentUserId,
+                            studioKey,
+                            isFavorite,
+                          );
+                        } catch (_) {
+                          if (!mounted) return;
+                          setState(() {
+                            if (nextFavorite) {
+                              favoriteStudios.remove(studioKey);
+                            } else {
+                              favoriteStudios.add(studioKey);
+                            }
+                          });
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Failed to update favorite.'),
+                            ),
+                          );
+                        }
                       },
                       icon: Icon(
                         isFavorite ? Icons.favorite : Icons.favorite_border,

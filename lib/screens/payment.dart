@@ -103,8 +103,8 @@ class _PaymentPageState extends State<PaymentPage> {
   }
 
   int _calcSecondsLeft() {
-    final diff = _r.expiresAt.difference(DateTime.now()).inSeconds;
-    return diff < 0 ? 0 : diff;
+    final diffMs = _r.expiresAt.difference(DateTime.now()).inMilliseconds;
+    return diffMs <= 0 ? 0 : (diffMs / 1000).ceil();
   }
 
   @override
@@ -123,15 +123,14 @@ class _PaymentPageState extends State<PaymentPage> {
     if (_secondsLeft <= 0) _handleExpired();
   }
 
-  // Hold habis: Reservation.expire() dan simpan statusnya ke Firestore.
+  // Hold habis: Reservation.expire() dan simpan status EXPIRED ke Firestore
+  // untuk Reservation maupun Payment PENDING yang terkait.
   Future<void> _handleExpired() async {
     if (_expiredHandled) return;
     _expiredHandled = true;
     _r.expire();
     try {
-      await _service.updateReservation(_r.reservationId, {
-        'status': _r.status.name,
-      });
+      await _service.expireReservationAndPayments(_r.reservationId);
     } catch (_) {}
   }
 

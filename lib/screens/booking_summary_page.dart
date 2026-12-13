@@ -1,3 +1,4 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../models/reservation.dart';
@@ -118,8 +119,11 @@ class _BookingSummaryPageState extends State<BookingSummaryPage> {
 
       final totalPayment = _rentalPrice + widget.serviceFee;
       final now = DateTime.now();
+      final currentUid =
+          FirebaseAuth.instance.currentUser?.uid ?? 'guest_customer';
       final newReservation = Reservation(
         reservationId: '',
+        customerId: currentUid,
         studioId: widget.studioId,
         date: _dateText,
         startTime: _startTime,

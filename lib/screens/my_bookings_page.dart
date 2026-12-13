@@ -1,5 +1,7 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
+import '../services/firestore_service.dart';
 import 'booking_confirmed_page.dart';
 
 // Isi halaman My Bookings (ditampilkan di dalam HomePage)
@@ -25,6 +27,19 @@ class _MyBookingsContentState extends State<MyBookingsContent> {
 
   // READ: mengambil daftar reservasi milik customer dari Firestore
   late final Stream _reservations = getReservations();
+
+  @override
+  void initState() {
+    super.initState();
+    _syncExpiredBookings();
+  }
+
+  Future<void> _syncExpiredBookings() async {
+    try {
+      final uid = FirebaseAuth.instance.currentUser?.uid ?? 'guest_customer';
+      await FirestoreService().expireOverduePendingBookings(customerId: uid);
+    } catch (_) {}
+  }
 
   // UPDATE: sesuai method Customer.cancelReservation(reservationId) pada Class Diagram
   Future cancelReservation(String reservationId) async {

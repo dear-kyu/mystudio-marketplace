@@ -9,6 +9,8 @@ class StudioFilter {
   final DateTime? date;
   final String? startTime;
   final int? duration;
+  final int? minBudget;
+  final int? maxBudget;
 
   const StudioFilter({
     this.cooling,
@@ -18,6 +20,8 @@ class StudioFilter {
     this.date,
     this.startTime,
     this.duration,
+    this.minBudget,
+    this.maxBudget,
   });
 }
 

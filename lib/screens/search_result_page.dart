@@ -1,3 +1,4 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../models/studio.dart';
@@ -10,14 +11,26 @@ class SearchResultPage extends StatefulWidget {
   final String time;
   final String people;
   final String cooling;
+  final String? category;
+  final DateTime? selectedDate;
+  final String? startTime;
+  final int? durationHours;
+  final int? minBudget;
+  final int? maxBudget;
 
   const SearchResultPage({
     super.key,
-    this.location = 'Kemang',
-    this.date = '23 May',
-    this.time = '11:00 - 2 hr',
+    this.location = '',
+    this.date = '',
+    this.time = '',
     this.people = '4 people',
     this.cooling = 'Air conditioning',
+    this.category,
+    this.selectedDate,
+    this.startTime,
+    this.durationHours,
+    this.minBudget,
+    this.maxBudget,
   });
 
   @override
@@ -41,9 +54,25 @@ class _SearchResultPageState extends State<SearchResultPage> {
   List<Studio> _studios = [];
   bool _isLoading = true;
 
+  String get _currentUserId =>
+      FirebaseAuth.instance.currentUser?.uid ?? 'guest_customer';
+
+  Future<void> _loadFavorites() async {
+    try {
+      final ids = await _firestoreService.getFavoriteStudioIds(_currentUserId);
+      if (!mounted) return;
+      setState(() {
+        _favoriteStudioIds
+          ..clear()
+          ..addAll(ids);
+      });
+    } catch (_) {}
+  }
+
   @override
   void initState() {
     super.initState();
+    _loadFavorites();
     _loadStudios();
     _scrollController.addListener(() {
       if (_scrollController.offset >= 200) {
@@ -71,7 +100,13 @@ class _SearchResultPageState extends State<SearchResultPage> {
       final filter = StudioFilter(
         city: widget.location,
         cooling: widget.cooling,
+        category: widget.category,
         minCapacity: parsedPeople,
+        date: widget.selectedDate,
+        startTime: widget.startTime,
+        duration: widget.durationHours,
+        minBudget: widget.minBudget,
+        maxBudget: widget.maxBudget,
       );
       final studios = await _firestoreService.getStudios(filter: filter);
       if (!mounted) return;
@@ -124,7 +159,14 @@ class _SearchResultPageState extends State<SearchResultPage> {
   void _navigateToDetail(Studio studio) {
     Navigator.push(
       context,
-      MaterialPageRoute(builder: (context) => DetailPage(studio: studio)),
+      MaterialPageRoute(
+        builder: (context) => DetailPage(
+          studio: studio,
+          selectedDate: widget.selectedDate,
+          selectedStartTime: widget.startTime,
+          selectedDurationHours: widget.durationHours,
+        ),
+      ),
     );
   }
 
@@ -644,14 +686,36 @@ class _SearchResultPageState extends State<SearchResultPage> {
                         ),
                         padding: EdgeInsets.zero,
                         constraints: const BoxConstraints(),
-                        onPressed: () {
+                        onPressed: () async {
+                          final nextFavorite = !isFavorite;
                           setState(() {
-                            if (isFavorite) {
-                              _favoriteStudioIds.remove(studioKey);
-                            } else {
+                            if (nextFavorite) {
                               _favoriteStudioIds.add(studioKey);
+                            } else {
+                              _favoriteStudioIds.remove(studioKey);
                             }
                           });
+                          try {
+                            await _firestoreService.toggleFavorite(
+                              _currentUserId,
+                              studioKey,
+                              isFavorite,
+                            );
+                          } catch (_) {
+                            if (!mounted) return;
+                            setState(() {
+                              if (nextFavorite) {
+                                _favoriteStudioIds.remove(studioKey);
+                              } else {
+                                _favoriteStudioIds.add(studioKey);
+                              }
+                            });
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Failed to update favorite.'),
+                              ),
+                            );
+                          }
                         },
                       ),
                     ],

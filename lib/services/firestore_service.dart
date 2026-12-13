@@ -47,9 +47,10 @@ class FirestoreService {
 
     if (filter == null) return studios;
 
-    return studios.where((studio) {
+    final filtered = studios.where((studio) {
       if (filter.city != null &&
           filter.city!.trim().isNotEmpty &&
+          filter.city!.trim().toLowerCase() != 'any' &&
           !studio.location.toLowerCase().contains(
             filter.city!.trim().toLowerCase(),
           )) {
@@ -69,6 +70,7 @@ class FirestoreService {
 
       if (filter.category != null &&
           filter.category!.isNotEmpty &&
+          filter.category!.toLowerCase() != 'any' &&
           studio.category.toLowerCase() != filter.category!.toLowerCase()) {
         return false;
       }
@@ -77,8 +79,58 @@ class FirestoreService {
         return false;
       }
 
+      final effectivePrice = studio.calculatePrice(filter.duration ?? 2);
+
+      if (filter.minBudget != null && effectivePrice < filter.minBudget!) {
+        return false;
+      }
+
+      if (filter.maxBudget != null && effectivePrice > filter.maxBudget!) {
+        return false;
+      }
+
       return true;
     }).toList();
+
+    if (filter.date != null &&
+        filter.startTime != null &&
+        filter.duration != null) {
+      const months = [
+        'Jan',
+        'Feb',
+        'Mar',
+        'Apr',
+        'May',
+        'Jun',
+        'Jul',
+        'Aug',
+        'Sep',
+        'Oct',
+        'Nov',
+        'Dec',
+      ];
+      final d = filter.date!;
+      final dateStr = '${d.day} ${months[d.month - 1]}';
+      final startMin = _toMinutes(filter.startTime!);
+      final endMin = startMin + (filter.duration! * 60);
+      final endH = (endMin ~/ 60).toString().padLeft(2, '0');
+      final endM = (endMin % 60).toString().padLeft(2, '0');
+      final endTime = '$endH:$endM';
+
+      final availableStudios = <Studio>[];
+      for (final studio in filtered) {
+        final ok = await isSlotAvailable(
+          studioId: studio.studioId,
+          date: dateStr,
+          startTime: filter.startTime!,
+          endTime: endTime,
+        );
+        if (ok) availableStudios.add(studio);
+      }
+      return availableStudios;
+    }
+
+    return filtered;
   }
 
   /// Mengubah 'HH:mm' menjadi total menit (contoh '11:00' -> 660).
@@ -103,6 +155,13 @@ class FirestoreService {
     return aStart < bEnd && aEnd > bStart;
   }
 
+  /// Menyamakan format tanggal seperti "23 May" dengan "Fri, 23 May"
+  static bool _isSameDate(String dateA, String dateB) {
+    final a = dateA.contains(',') ? dateA.split(',').last.trim() : dateA.trim();
+    final b = dateB.contains(',') ? dateB.split(',').last.trim() : dateB.trim();
+    return a.toLowerCase() == b.toLowerCase();
+  }
+
   /// READ: Mengambil daftar rentang waktu yang sudah dibooking (PENDING belum expired / CONFIRMED).
   Future<List<Map<String, String>>> getBookedRanges(
     String studioId,
@@ -110,7 +169,6 @@ class FirestoreService {
   ) async {
     final snapshot = await _reservationsRef
         .where('studioId', isEqualTo: studioId)
-        .where('date', isEqualTo: date)
         .get()
         .timeout(_timeout);
 
@@ -118,12 +176,21 @@ class FirestoreService {
     final ranges = <Map<String, String>>[];
     for (final doc in snapshot.docs) {
       final data = doc.data();
+      final docDate = data['date'] as String? ?? '';
+      if (!_isSameDate(docDate, date)) continue;
+
       final status = data['status'] as String? ?? 'PENDING';
 
       bool isActive = status == ReservationStatus.CONFIRMED.name;
       if (status == ReservationStatus.PENDING.name) {
         final expiresAt = DateTime.tryParse(data['expiresAt'] as String? ?? '');
         isActive = expiresAt == null || now.isBefore(expiresAt);
+        if (!isActive) {
+          // Sinkronkan status kadaluwarsa ke Firestore agar slot resmi terbuka lagi.
+          try {
+            await expireReservationAndPayments(doc.id);
+          } catch (_) {}
+        }
       }
 
       if (isActive) {
@@ -248,5 +315,104 @@ class FirestoreService {
   /// DELETE: Menghapus Payment.
   Future<void> deletePayment(String paymentId) async {
     await _paymentsRef.doc(paymentId).delete().timeout(_timeout);
+  }
+
+  /// EXPIRE: Menandai 1 Reservation beserta Payment PENDING-nya menjadi EXPIRED
+  /// secara atomik menggunakan transaksi Firestore dan hanya jika Reservation
+  /// masih berstatus PENDING dan sudah melewati expiresAt.
+  Future<void> expireReservationAndPayments(String reservationId) async {
+    if (reservationId.isEmpty) return;
+
+    final resRef = _reservationsRef.doc(reservationId);
+    final paymentSnap = await _paymentsRef
+        .where('reservationId', isEqualTo: reservationId)
+        .get()
+        .timeout(_timeout);
+
+    await _db.runTransaction((tx) async {
+      final resSnap = await tx.get(resRef);
+      if (!resSnap.exists) return;
+
+      final resData = resSnap.data();
+      final currentStatus = resData?['status'] as String? ?? '';
+      if (currentStatus != ReservationStatus.PENDING.name) return;
+
+      final expiresAt = DateTime.tryParse(
+        resData?['expiresAt'] as String? ?? '',
+      );
+      if (expiresAt != null && DateTime.now().isBefore(expiresAt)) return;
+
+      final pendingPayRefs = <DocumentReference<Map<String, dynamic>>>[];
+      for (final payDoc in paymentSnap.docs) {
+        final paySnap = await tx.get(payDoc.reference);
+        if (!paySnap.exists) continue;
+        final payStatus = paySnap.data()?['status'] as String? ?? '';
+        if (payStatus == PaymentStatus.PENDING.name) {
+          pendingPayRefs.add(payDoc.reference);
+        }
+      }
+
+      tx.update(resRef, {'status': ReservationStatus.EXPIRED.name});
+      for (final payRef in pendingPayRefs) {
+        tx.update(payRef, {'status': PaymentStatus.EXPIRED.name});
+      }
+    }).timeout(_timeout);
+  }
+
+  /// EXPIRE: Memeriksa semua Reservation PENDING yang sudah melewati expiresAt
+  /// (misalnya saat aplikasi ditutup lalu dibuka kembali), lalu mengubah status
+  /// Reservation dan Payment terkait menjadi EXPIRED.
+  Future<void> expireOverduePendingBookings({String? customerId}) async {
+    Query<Map<String, dynamic>> query = _reservationsRef.where(
+      'status',
+      isEqualTo: ReservationStatus.PENDING.name,
+    );
+    if (customerId != null && customerId.isNotEmpty) {
+      query = query.where('customerId', isEqualTo: customerId);
+    }
+
+    final snapshot = await query.get().timeout(_timeout);
+    final now = DateTime.now();
+
+    for (final doc in snapshot.docs) {
+      final data = doc.data();
+      final expiresAt = DateTime.tryParse(data['expiresAt'] as String? ?? '');
+      if (expiresAt != null && expiresAt.isBefore(now)) {
+        await expireReservationAndPayments(doc.id);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // CRUD Favorites (koleksi 'favorites')
+  // ---------------------------------------------------------------------
+
+  /// READ: Ambil daftar studioId yang di-favorite oleh user tertentu.
+  Future<Set<String>> getFavoriteStudioIds(String userId) async {
+    final snapshot = await _db
+        .collection('favorites')
+        .where('userId', isEqualTo: userId)
+        .get()
+        .timeout(_timeout);
+    return snapshot.docs
+        .map((doc) => doc.data()['studioId'] as String? ?? '')
+        .where((id) => id.isNotEmpty)
+        .toSet();
+  }
+
+  /// CREATE / DELETE: Tambah atau hapus studio dari daftar favorite di Firestore.
+  Future<void> toggleFavorite(
+    String userId,
+    String studioId,
+    bool isCurrentlyFavorite,
+  ) async {
+    final docRef = _db.collection('favorites').doc('${userId}_$studioId');
+    if (isCurrentlyFavorite) {
+      await docRef.delete().timeout(_timeout);
+    } else {
+      await docRef
+          .set({'userId': userId, 'studioId': studioId})
+          .timeout(_timeout);
+    }
   }
 }

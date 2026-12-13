@@ -17,8 +17,17 @@ class StudioDetailColors {
 
 class DetailPage extends StatefulWidget {
   final Studio? studio;
+  final DateTime? selectedDate;
+  final String? selectedStartTime;
+  final int? selectedDurationHours;
 
-  const DetailPage({super.key, this.studio});
+  const DetailPage({
+    super.key,
+    this.studio,
+    this.selectedDate,
+    this.selectedStartTime,
+    this.selectedDurationHours,
+  });
 
   @override
   State<DetailPage> createState() => _DetailPageState();
@@ -148,7 +157,25 @@ class _DetailPageState extends State<DetailPage> {
               Navigator.push(
                 context,
                 MaterialPageRoute(
-                  builder: (context) => AvailabilityPage(studio: _studio),
+                  builder: (context) {
+                    String? initialDateText;
+                    if (widget.selectedDate != null) {
+                      const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+                      const months = [
+                        'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+                        'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+                      ];
+                      final d = widget.selectedDate!;
+                      initialDateText =
+                          '${days[d.weekday - 1]}, ${d.day} ${months[d.month - 1]}';
+                    }
+                    return AvailabilityPage(
+                      studio: _studio,
+                      initialDateText: initialDateText,
+                      initialTime: widget.selectedStartTime ?? '11:00',
+                      initialDuration: widget.selectedDurationHours ?? 2,
+                    );
+                  },
                 ),
               );
             },

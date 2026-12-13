@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -28,16 +29,22 @@ TextStyle gaya(
 // 2. Koneksi Firebase dan fungsi READ
 FirebaseFirestore get db => FirebaseFirestore.instance;
 
-// READ: Mengambil semua reservasi milik customer dari Firestore
-Stream getReservations() => db
-    .collection('reservations')
-    .where('customerId', isEqualTo: 'guest_customer')
-    .snapshots()
-    .map((hasil) {
-      final daftar = hasil.docs.map(rapikanDataReservasi).toList();
-      daftar.sort((a, b) => '${b['createdAt']}'.compareTo('${a['createdAt']}'));
-      return daftar;
-    });
+// READ: Mengambil semua reservasi milik user yang lagi login dari Firestore
+Stream getReservations() {
+  final currentUid =
+      FirebaseAuth.instance.currentUser?.uid ?? 'guest_customer';
+  return db
+      .collection('reservations')
+      .where('customerId', isEqualTo: currentUid)
+      .snapshots()
+      .map((hasil) {
+        final daftar = hasil.docs.map(rapikanDataReservasi).toList();
+        daftar.sort(
+          (a, b) => '${b['createdAt']}'.compareTo('${a['createdAt']}'),
+        );
+        return daftar;
+      });
+}
 
 // Mengolah data reservasi agar tanggal dan jam siap ditampilkan
 Map rapikanDataReservasi(QueryDocumentSnapshot doc) {
