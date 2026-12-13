@@ -1,6 +1,6 @@
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-
 import 'search_result_page.dart';
 
 class FindStudioPage extends StatefulWidget {
@@ -12,68 +12,71 @@ class FindStudioPage extends StatefulWidget {
 
 class _FindStudioPageState extends State<FindStudioPage> {
   int people = 4;
-  int selectedCooling = 0; // 0: AC, 1: Fan, 2: Any
+  int selectedCooling = 0;
   int durationHours = 2;
+
   RangeValues budget = const RangeValues(50000, 200000);
   DateTime selectedDate = DateTime(2026, 5, 23);
   TimeOfDay selectedTime = const TimeOfDay(hour: 11, minute: 0);
 
-  final TextEditingController peopleController = TextEditingController();
-  final TextEditingController durationController = TextEditingController();
+  final TextEditingController numberController = TextEditingController();
 
   final Color orange = const Color(0xFFFF6B4A);
   final Color border = const Color(0xFFE0DCD5);
 
   @override
   void dispose() {
-    peopleController.dispose();
-    durationController.dispose();
+    numberController.dispose();
     super.dispose();
   }
 
-  String _rupiah(double value) {
+  String rupiah(double value) {
     String angka = value.round().toString();
     String hasil = '';
+
     for (int i = 0; i < angka.length; i++) {
       if (i > 0 && (angka.length - i) % 3 == 0) {
         hasil += '.';
       }
       hasil += angka[i];
     }
+
     return 'Rp$hasil';
   }
 
-  String _formatDate(DateTime d) {
+  String formatDate(DateTime date) {
     const bulan = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
     ];
-    return '${d.day} ${bulan[d.month - 1]}';
+
+    return '${date.day} ${bulan[date.month - 1]}';
   }
 
-  String _formatTime(TimeOfDay t) {
-    String jam = t.hour.toString().padLeft(2, '0');
-    String menit = t.minute.toString().padLeft(2, '0');
+  String formatTime(TimeOfDay time) {
+    String jam = time.hour.toString().padLeft(2, '0');
+    String menit = time.minute.toString().padLeft(2, '0');
     return '$jam:$menit';
   }
 
-  Future<void> _pickDate() async {
+  String coolingText() {
+    if (selectedCooling == 0) {
+      return 'Air conditioning';
+    } else if (selectedCooling == 1) {
+      return 'Fan';
+    } else {
+      return 'Any';
+    }
+  }
+
+  Future<void> pickDate() async {
     DateTime? hasil = await showDatePicker(
       context: context,
       initialDate: selectedDate,
       firstDate: DateTime(2025),
       lastDate: DateTime(2030),
     );
+
     if (hasil != null) {
       setState(() {
         selectedDate = hasil;
@@ -81,11 +84,12 @@ class _FindStudioPageState extends State<FindStudioPage> {
     }
   }
 
-  Future<void> _pickTime() async {
+  Future<void> pickTime() async {
     TimeOfDay? hasil = await showTimePicker(
       context: context,
       initialTime: selectedTime,
     );
+
     if (hasil != null) {
       setState(() {
         selectedTime = hasil;
@@ -93,18 +97,25 @@ class _FindStudioPageState extends State<FindStudioPage> {
     }
   }
 
-  void _editPeople() {
-    peopleController.text = people.toString();
+  void editNumber(bool isPeople) {
+    if (isPeople) {
+      numberController.text = people.toString();
+    } else {
+      numberController.text = durationHours.toString();
+    }
+
     showDialog(
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
-          title: const Text('Number of people'),
+          title: Text(isPeople ? 'Number of people' : 'Duration (hours)'),
           content: TextField(
-            controller: peopleController,
+            controller: numberController,
             autofocus: true,
             keyboardType: TextInputType.number,
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            inputFormatters: [
+              FilteringTextInputFormatter.digitsOnly,
+            ],
             decoration: const InputDecoration(
               labelText: 'Masukkan angka',
               border: OutlineInputBorder(),
@@ -117,12 +128,18 @@ class _FindStudioPageState extends State<FindStudioPage> {
             ),
             TextButton(
               onPressed: () {
-                int? angka = int.tryParse(peopleController.text);
-                if (angka != null && angka >= 1) {
+                int angka = int.tryParse(numberController.text) ?? 0;
+
+                if (angka >= 1) {
                   setState(() {
-                    people = angka;
+                    if (isPeople) {
+                      people = angka;
+                    } else {
+                      durationHours = angka;
+                    }
                   });
                 }
+
                 Navigator.pop(dialogContext);
               },
               child: const Text('OK'),
@@ -133,47 +150,7 @@ class _FindStudioPageState extends State<FindStudioPage> {
     );
   }
 
-  void _editDuration() {
-    durationController.text = durationHours.toString();
-    showDialog(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          title: const Text('Duration (hours)'),
-          content: TextField(
-            controller: durationController,
-            autofocus: true,
-            keyboardType: TextInputType.number,
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            decoration: const InputDecoration(
-              labelText: 'Masukkan angka',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Batal'),
-            ),
-            TextButton(
-              onPressed: () {
-                int? angka = int.tryParse(durationController.text);
-                if (angka != null && angka >= 1) {
-                  setState(() {
-                    durationHours = angka;
-                  });
-                }
-                Navigator.pop(dialogContext);
-              },
-              child: const Text('OK'),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _label(String text) {
+  Widget label(String text) {
     return Padding(
       padding: const EdgeInsets.only(top: 20, bottom: 8),
       child: Text(
@@ -188,7 +165,7 @@ class _FindStudioPageState extends State<FindStudioPage> {
     );
   }
 
-  Widget _card({required Widget child}) {
+  Widget card(Widget child) {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -200,19 +177,122 @@ class _FindStudioPageState extends State<FindStudioPage> {
     );
   }
 
-  Widget _budgetBox(String label, double value) {
+  Widget numberButton(IconData icon, VoidCallback action) {
+    return GestureDetector(
+      onTap: action,
+      child: Container(
+        width: 32,
+        height: 32,
+        decoration: BoxDecoration(
+          color: const Color(0xFFF0EDE8),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Icon(icon, size: 18),
+      ),
+    );
+  }
+
+  Widget numberControl(int value, bool isPeople) {
+    String text = value.toString();
+
+    if (isPeople) {
+      text = '$value people';
+    } else if (value == 1) {
+      text = '1 hour';
+    } else {
+      text = '$value hours';
+    }
+
+    return card(
+      Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          numberButton(Icons.remove, () {
+            setState(() {
+              if (isPeople && people > 1) {
+                people--;
+              } else if (!isPeople && durationHours > 1) {
+                durationHours--;
+              }
+            });
+          }),
+          GestureDetector(
+            onTap: () => editNumber(isPeople),
+            child: Row(
+              children: [
+                Text(
+                  text,
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(width: 6),
+                const Icon(Icons.edit, size: 14),
+              ],
+            ),
+          ),
+          numberButton(Icons.add, () {
+            setState(() {
+              if (isPeople) {
+                people++;
+              } else {
+                durationHours++;
+              }
+            });
+          }),
+        ],
+      ),
+    );
+  }
+
+  Widget coolingButton(String text, int value) {
+    bool selected = selectedCooling == value;
+
     return Expanded(
-      child: _card(
-        child: Column(
+      child: GestureDetector(
+        onTap: () {
+          setState(() {
+            selectedCooling = value;
+          });
+        },
+        child: Container(
+          margin: const EdgeInsets.only(right: 8),
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          decoration: BoxDecoration(
+            color: selected ? Colors.black : Colors.white,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: selected ? Colors.black : border,
+            ),
+          ),
+          child: Center(
+            child: Text(
+              text,
+              style: TextStyle(
+                fontSize: 12,
+                color: selected ? Colors.white : Colors.black,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget budgetBox(String labelText, double value) {
+    return Expanded(
+      child: card(
+        Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              label,
-              style: const TextStyle(fontSize: 10, color: Colors.black54),
+              labelText,
+              style: const TextStyle(
+                fontSize: 10,
+                color: Colors.black54,
+              ),
             ),
             const SizedBox(height: 4),
             Text(
-              _rupiah(value),
+              rupiah(value),
               style: const TextStyle(fontWeight: FontWeight.bold),
             ),
           ],
@@ -231,7 +311,6 @@ class _FindStudioPageState extends State<FindStudioPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Header dengan tombol kembali
               Row(
                 children: [
                   GestureDetector(
@@ -271,15 +350,17 @@ class _FindStudioPageState extends State<FindStudioPage> {
                   ),
                 ],
               ),
+
               const SizedBox(height: 12),
+
               const Text(
                 'Tell us what you need and we\'ll show only studios that fit your session.',
                 style: TextStyle(fontSize: 12, color: Colors.black54),
               ),
 
-              _label('LOCATION'),
-              _card(
-                child: Row(
+              label('LOCATION'),
+              card(
+                Row(
                   children: [
                     Container(
                       width: 36,
@@ -295,17 +376,8 @@ class _FindStudioPageState extends State<FindStudioPage> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            'Area or city',
-                            style: TextStyle(
-                              fontSize: 10,
-                              color: Colors.black54,
-                            ),
-                          ),
-                          Text(
-                            'Kemang, Jakarta',
-                            style: TextStyle(fontWeight: FontWeight.bold),
-                          ),
+                          Text('Area or city', style: TextStyle(fontSize: 10, color: Colors.black54)),
+                          Text('Kemang, Jakarta', style: TextStyle(fontWeight: FontWeight.bold)),
                         ],
                       ),
                     ),
@@ -316,36 +388,26 @@ class _FindStudioPageState extends State<FindStudioPage> {
 
               Row(
                 children: [
-                  Expanded(child: _label('DATE')),
+                  Expanded(child: label('DATE')),
                   const SizedBox(width: 12),
-                  Expanded(child: _label('START TIME')),
+                  Expanded(child: label('START TIME')),
                 ],
               ),
+
               Row(
                 children: [
                   Expanded(
                     child: GestureDetector(
-                      onTap: _pickDate,
-                      child: _card(
-                        child: Row(
+                      onTap: pickDate,
+                      child: card(
+                        Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Text(
-                                  'Session date',
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    color: Colors.black54,
-                                  ),
-                                ),
-                                Text(
-                                  _formatDate(selectedDate),
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
+                                const Text('Session date', style: TextStyle(fontSize: 10, color: Colors.black54)),
+                                Text(formatDate(selectedDate), style: const TextStyle(fontWeight: FontWeight.bold)),
                               ],
                             ),
                             const Icon(Icons.calendar_today_outlined, size: 20),
@@ -357,27 +419,16 @@ class _FindStudioPageState extends State<FindStudioPage> {
                   const SizedBox(width: 12),
                   Expanded(
                     child: GestureDetector(
-                      onTap: _pickTime,
-                      child: _card(
-                        child: Row(
+                      onTap: pickTime,
+                      child: card(
+                        Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Text(
-                                  'Preferred time',
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    color: Colors.black54,
-                                  ),
-                                ),
-                                Text(
-                                  _formatTime(selectedTime),
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
+                                const Text('Preferred time', style: TextStyle(fontSize: 10, color: Colors.black54)),
+                                Text(formatTime(selectedTime), style: const TextStyle(fontWeight: FontWeight.bold)),
                               ],
                             ),
                             const Icon(Icons.access_time, size: 20),
@@ -389,251 +440,33 @@ class _FindStudioPageState extends State<FindStudioPage> {
                 ],
               ),
 
-              _label('NUMBER OF PEOPLE'),
-              _card(
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    GestureDetector(
-                      onTap: () {
-                        setState(() {
-                          if (people > 1) {
-                            people--;
-                          }
-                        });
-                      },
-                      child: Container(
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF0EDE8),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: const Icon(Icons.remove, size: 18),
-                      ),
-                    ),
-                    GestureDetector(
-                      onTap: _editPeople,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 8,
-                        ),
-                        child: Row(
-                          children: [
-                            Text(
-                              '$people people',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            const Icon(Icons.edit, size: 14),
-                          ],
-                        ),
-                      ),
-                    ),
-                    GestureDetector(
-                      onTap: () {
-                        setState(() {
-                          people++;
-                        });
-                      },
-                      child: Container(
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF0EDE8),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: const Icon(Icons.add, size: 18),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+              label('NUMBER OF PEOPLE'),
+              numberControl(people, true),
 
-              _label('COOLING TYPE'),
+              label('COOLING TYPE'),
               Row(
                 children: [
-                  Expanded(
-                    child: GestureDetector(
-                      onTap: () {
-                        setState(() {
-                          selectedCooling = 0;
-                        });
-                      },
-                      child: Container(
-                        margin: const EdgeInsets.only(right: 8),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        decoration: BoxDecoration(
-                          color: selectedCooling == 0
-                              ? Colors.black
-                              : Colors.white,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: selectedCooling == 0 ? Colors.black : border,
-                          ),
-                        ),
-                        child: Center(
-                          child: Text(
-                            'Air conditioning',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: selectedCooling == 0
-                                  ? Colors.white
-                                  : Colors.black,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: GestureDetector(
-                      onTap: () {
-                        setState(() {
-                          selectedCooling = 1;
-                        });
-                      },
-                      child: Container(
-                        margin: const EdgeInsets.only(right: 8),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        decoration: BoxDecoration(
-                          color: selectedCooling == 1
-                              ? Colors.black
-                              : Colors.white,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: selectedCooling == 1 ? Colors.black : border,
-                          ),
-                        ),
-                        child: Center(
-                          child: Text(
-                            'Fan',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: selectedCooling == 1
-                                  ? Colors.white
-                                  : Colors.black,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: GestureDetector(
-                      onTap: () {
-                        setState(() {
-                          selectedCooling = 2;
-                        });
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        decoration: BoxDecoration(
-                          color: selectedCooling == 2
-                              ? Colors.black
-                              : Colors.white,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: selectedCooling == 2 ? Colors.black : border,
-                          ),
-                        ),
-                        child: Center(
-                          child: Text(
-                            'Any',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: selectedCooling == 2
-                                  ? Colors.white
-                                  : Colors.black,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
+                  coolingButton('Air conditioning', 0),
+                  coolingButton('Fan', 1),
+                  coolingButton('Any', 2),
                 ],
               ),
 
-              _label('DURATION'),
-              _card(
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    GestureDetector(
-                      onTap: () {
-                        setState(() {
-                          if (durationHours > 1) {
-                            durationHours--;
-                          }
-                        });
-                      },
-                      child: Container(
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF0EDE8),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: const Icon(Icons.remove, size: 18),
-                      ),
-                    ),
-                    GestureDetector(
-                      onTap: _editDuration,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 8,
-                        ),
-                        child: Row(
-                          children: [
-                            Text(
-                              durationHours == 1
-                                  ? '1 hour'
-                                  : '$durationHours hours',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            const Icon(Icons.edit, size: 14),
-                          ],
-                        ),
-                      ),
-                    ),
-                    GestureDetector(
-                      onTap: () {
-                        setState(() {
-                          durationHours++;
-                        });
-                      },
-                      child: Container(
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF0EDE8),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: const Icon(Icons.add, size: 18),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+              label('DURATION'),
+              numberControl(durationHours, false),
 
-              _label('BUDGET'),
+              label('BUDGET'),
               Row(
                 children: [
-                  _budgetBox('Minimum', budget.start),
+                  budgetBox('Minimum', budget.start),
                   const Padding(
                     padding: EdgeInsets.symmetric(horizontal: 12),
                     child: Text('-'),
                   ),
-                  _budgetBox('Maximum', budget.end),
+                  budgetBox('Maximum', budget.end),
                 ],
               ),
+
               SliderTheme(
                 data: SliderTheme.of(context).copyWith(
                   activeTrackColor: orange,
@@ -646,7 +479,7 @@ class _FindStudioPageState extends State<FindStudioPage> {
                   min: 0,
                   max: 500000,
                   divisions: 50,
-                  onChanged: (RangeValues newValues) {
+                  onChanged: (newValues) {
                     setState(() {
                       budget = newValues;
                     });
@@ -670,10 +503,7 @@ class _FindStudioPageState extends State<FindStudioPage> {
                       children: [
                         Text(
                           '12 studios match',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 12,
-                          ),
+                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
                         ),
                         Text(
                           'Available for your selected date and time',
@@ -686,6 +516,7 @@ class _FindStudioPageState extends State<FindStudioPage> {
               ),
 
               const SizedBox(height: 16),
+
               SizedBox(
                 width: double.infinity,
                 height: 52,
@@ -696,13 +527,10 @@ class _FindStudioPageState extends State<FindStudioPage> {
                       MaterialPageRoute(
                         builder: (context) => SearchResultPage(
                           location: 'Kemang',
-                          date: _formatDate(selectedDate),
-                          time:
-                              '${_formatTime(selectedTime)} - $durationHours hr',
+                          date: formatDate(selectedDate),
+                          time: '${formatTime(selectedTime)} - $durationHours hr',
                           people: '$people people',
-                          cooling: selectedCooling == 0
-                              ? 'Air conditioning'
-                              : (selectedCooling == 1 ? 'Fan' : 'Any'),
+                          cooling: coolingText(),
                         ),
                       ),
                     );
@@ -719,10 +547,7 @@ class _FindStudioPageState extends State<FindStudioPage> {
                     children: [
                       Text(
                         'Show 12 studios',
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 15,
-                        ),
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                       ),
                       SizedBox(width: 8),
                       Icon(Icons.chevron_right),
