@@ -650,12 +650,32 @@ class _BookingSummaryPageState extends State<BookingSummaryPage> {
             : () async {
                 final ok = await _saveToFirestore();
                 if (!ok || !context.mounted) return;
-                Navigator.push(
+                final saved = await _firestoreService.getReservationById(
+                  _reservationId!,
+                );
+                if (saved == null || !context.mounted) return;
+                // Reservation lama sudah habis waktu / dibatalkan: harus booking ulang
+                if (saved.status != ReservationStatus.PENDING ||
+                    saved.isExpired()) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text(
+                        'This hold has expired or was cancelled. Please book again.',
+                      ),
+                    ),
+                  );
+                  return;
+                }
+                final cancelled = await Navigator.push<bool>(
                   context,
                   MaterialPageRoute(
-                    builder: (context) => const PaymentPage(),
+                    builder: (context) => PaymentPage(reservation: saved),
                   ),
                 );
+                // Dibatalkan dari halaman Payment: keluar dari Booking Summary
+                if (cancelled == true && context.mounted) {
+                  Navigator.pop(context);
+                }
               },
         style: ElevatedButton.styleFrom(
           backgroundColor: orange,

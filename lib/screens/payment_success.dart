@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../models/payment.dart';
+import '../models/reservation.dart';
 import 'payment.dart';
 import 'booking_confirmed_page.dart';
 import 'home_page.dart';
@@ -9,21 +11,35 @@ import 'home_page.dart';
 // Halaman Payment Successful ("You're booked!")
 // ---------------------------------------------------------------------------
 class PaymentSuccessPage extends StatefulWidget {
-  const PaymentSuccessPage({super.key});
+  const PaymentSuccessPage({
+    super.key,
+    required this.reservation,
+    required this.payment,
+  });
+
+  final Reservation reservation;
+  final Payment payment;
 
   @override
   State<PaymentSuccessPage> createState() => _PaymentSuccessPageState();
 }
 
 class _PaymentSuccessPageState extends State<PaymentSuccessPage> {
-  static const String _imageUrl =
-      'https://images.unsplash.com/photo-1586232702178-f044c5f4d4b7?auto=format&fit=crop&w=1000&q=85';
+  Reservation get _r => widget.reservation;
+
+  // Booking ID tampil singkat dari reservationId (contoh #MYS-A1B2C3)
+  String get _bookingCode {
+    final id = _r.reservationId;
+    final short = id.length > 6 ? id.substring(0, 6) : id;
+    return '#MYS-${short.toUpperCase()}';
+  }
 
   void _openAssistant() {
   Navigator.push(
     context,
     MaterialPageRoute(
-      builder: (context) => const BookingConfirmedPage(),
+      builder: (context) =>
+          BookingConfirmedPage(reservationId: _r.reservationId),
     ),
   );
 }
@@ -69,13 +85,21 @@ class _PaymentSuccessPageState extends State<PaymentSuccessPage> {
                     ),
                   ),
                   const SizedBox(height: 5),
-                  const Text(
-                    'Atelier Kecil is ready for you on Friday, 23 May.',
+                  Text(
+                    '${_r.studioName} is ready for you on ${_r.date}.',
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 10.5, color: AppColors.muted),
+                    style: const TextStyle(
+                        fontSize: 10.5, color: AppColors.muted),
                   ),
                   const SizedBox(height: 27),
-                  const _BookingCard(imageUrl: _imageUrl),
+                  _BookingCard(
+                    imageUrl: _r.studioImage,
+                    studioName: _r.studioName,
+                    schedule:
+                        '${_r.date}  ·  ${_r.startTime}–${_r.endTime}',
+                    bookingCode: _bookingCode,
+                    statusText: _r.status.name,
+                  ),
                   const SizedBox(height: 15),
                   const _AssistantNote(),
                   const SizedBox(height: 19),
@@ -166,9 +190,19 @@ class _CheckPainter extends CustomPainter {
 // Kartu ringkasan booking
 // ---------------------------------------------------------------------------
 class _BookingCard extends StatelessWidget {
-  const _BookingCard({required this.imageUrl});
+  const _BookingCard({
+    required this.imageUrl,
+    required this.studioName,
+    required this.schedule,
+    required this.bookingCode,
+    required this.statusText,
+  });
 
   final String imageUrl;
+  final String studioName;
+  final String schedule;
+  final String bookingCode;
+  final String statusText;
 
   @override
   Widget build(BuildContext context) {
@@ -209,9 +243,9 @@ class _BookingCard extends StatelessWidget {
                     color: AppColors.successSoft,
                     borderRadius: BorderRadius.circular(20),
                   ),
-                  child: const Text(
-                    'CONFIRMED',
-                    style: TextStyle(
+                  child: Text(
+                    statusText,
+                    style: const TextStyle(
                       fontSize: 8,
                       fontWeight: FontWeight.w800,
                       letterSpacing: 0.6,
@@ -220,9 +254,9 @@ class _BookingCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 10),
-                const Text(
-                  'Atelier Kecil',
-                  style: TextStyle(
+                Text(
+                  studioName,
+                  style: const TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.w700,
                     letterSpacing: -0.6,
@@ -231,9 +265,9 @@ class _BookingCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 4),
-                const Text(
-                  '23 May  ·  11:00–13:00',
-                  style: TextStyle(fontSize: 10, color: AppColors.muted),
+                Text(
+                  schedule,
+                  style: const TextStyle(fontSize: 10, color: AppColors.muted),
                 ),
                 const SizedBox(height: 15),
                 const SizedBox(
@@ -242,16 +276,16 @@ class _BookingCard extends StatelessWidget {
                   child: CustomPaint(painter: _DashedLinePainter()),
                 ),
                 const SizedBox(height: 12),
-                const Row(
+                Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
+                    const Text(
                       'Booking ID',
                       style: TextStyle(fontSize: 9.5, color: AppColors.muted),
                     ),
                     Text(
-                      '#MYS-2048',
-                      style: TextStyle(
+                      bookingCode,
+                      style: const TextStyle(
                         fontSize: 10,
                         fontWeight: FontWeight.w800,
                         color: AppColors.ink,

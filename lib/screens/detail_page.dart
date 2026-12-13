@@ -87,6 +87,12 @@ class _DetailPageState extends State<DetailPage> {
                               iconColor: const Color(0xFF64B5F6),
                               label: _studio.cooling,
                             ),
+                            // Field Studio.openTime & closeTime (Class Diagram)
+                            _InfoChip(
+                              icon: Icons.schedule_outlined,
+                              label:
+                                  '${_studio.openTime}–${_studio.closeTime}',
+                            ),
                           ],
                         ),
                         const SizedBox(height: 16),
@@ -132,6 +138,13 @@ class _DetailPageState extends State<DetailPage> {
             price: _studio.price,
             per: _studio.duration,
             onBookPressed: () {
+              // Studio.status (StudioStatus) harus ACTIVE untuk bisa dipesan
+              if (_studio.status != StudioStatus.ACTIVE) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Studio is not available.')),
+                );
+                return;
+              }
               Navigator.push(
                 context,
                 MaterialPageRoute(

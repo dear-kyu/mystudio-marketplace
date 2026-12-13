@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../models/payment.dart';
 import '../models/reservation.dart';
 import '../models/studio.dart';
 
@@ -13,6 +14,9 @@ class FirestoreService {
 
   CollectionReference<Map<String, dynamic>> get _reservationsRef =>
       _db.collection('reservations');
+
+  CollectionReference<Map<String, dynamic>> get _paymentsRef =>
+      _db.collection('payments');
 
   /// Mengisi data awal collection 'studios' sekaligus dalam 1 batch jika kosong.
   Future<void> seedStudiosIfEmpty() async {
@@ -196,5 +200,53 @@ class FirestoreService {
   /// DELETE: Menghapus Reservation dari Firestore.
   Future<void> deleteReservation(String reservationId) async {
     await _reservationsRef.doc(reservationId).delete().timeout(_timeout);
+  }
+
+  // ---------------------------------------------------------------------
+  // CRUD Payment (koleksi 'payments') sesuai Class Diagram
+  // ---------------------------------------------------------------------
+
+  /// CREATE: Menyimpan Payment baru. attemptNo dihitung dari percobaan sebelumnya.
+  Future<Payment> createPayment(Payment payment) async {
+    final docRef = payment.paymentId.isNotEmpty
+        ? _paymentsRef.doc(payment.paymentId)
+        : _paymentsRef.doc();
+    final data = payment.toMap();
+    data['paymentId'] = docRef.id;
+    await docRef.set(data).timeout(_timeout);
+    return Payment.fromMap(data, docId: docRef.id);
+  }
+
+  /// READ: Mengambil 1 Payment berdasarkan ID.
+  Future<Payment?> getPaymentById(String paymentId) async {
+    final doc = await _paymentsRef.doc(paymentId).get().timeout(_timeout);
+    if (!doc.exists || doc.data() == null) return null;
+    return Payment.fromMap(doc.data()!, docId: doc.id);
+  }
+
+  /// READ: Semua percobaan bayar milik satu Reservation (1 ke 0..*).
+  Future<List<Payment>> getPaymentsByReservation(String reservationId) async {
+    final snapshot = await _paymentsRef
+        .where('reservationId', isEqualTo: reservationId)
+        .get()
+        .timeout(_timeout);
+    final list = snapshot.docs
+        .map((d) => Payment.fromMap(d.data(), docId: d.id))
+        .toList();
+    list.sort((a, b) => a.attemptNo.compareTo(b.attemptNo));
+    return list;
+  }
+
+  /// UPDATE: Mengubah field Payment (misalnya status menjadi PAID).
+  Future<void> updatePayment(
+    String paymentId,
+    Map<String, dynamic> data,
+  ) async {
+    await _paymentsRef.doc(paymentId).update(data).timeout(_timeout);
+  }
+
+  /// DELETE: Menghapus Payment.
+  Future<void> deletePayment(String paymentId) async {
+    await _paymentsRef.doc(paymentId).delete().timeout(_timeout);
   }
 }
